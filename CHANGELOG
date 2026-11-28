@@ -25,9 +25,15 @@ o [NSE] Script ssh-hostkey has been improved to rectify multiple issues
 o [NSE][GH#3597][GH#3617] Script ssh2-enum-algos was failing on targets that
   evaluate client KEX proposals before sending theirs. [Anders Henke, nnposter]
 
+o [NSE] The ssh2 library support for key exchange was limited to a few legacy
+  Diffie-Hellman groups. As a result, script ssh-hostkey was unable to retrieve
+  keys from modern targets. The support now includes all MODP groups, ECDH
+  NIST curves, X25519, and PQ/T hybrid mlkem768x25519 and sntrup761x25519.
+  [nnposter]
+
 o [NSE] The ssh2 library was conflating host key (signature) algorithms with
   host key types. One of the effects was that scripts, such as ssh-hostkey,
-  were not detecting RSA keys unless the target supported legacy ssh-rsa host
+  were not retrieving RSA keys unless the target supported legacy ssh-rsa host
   key algorithm. [nnposter]
 
 o [NSE][GH#3567][GH#3575] TLS 1.2 connections were failing with some servers
