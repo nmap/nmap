@@ -270,15 +270,16 @@ end
 -- @param packet Received SSH-2 packet.
 -- @return Payload of the SSH-2 packet.
 transport.payload = function( packet )
-  local packet_length, padding_length, offset = string.unpack( ">I4B", packet )
-  assert(packet_length and padding_length)
-  local payload_length = packet_length - padding_length - 1
-  if packet_length ~= (#packet - 4) then
-    stdnse.debug1("SSH-2 packet doesn't match length: payload_length is %d but total length is only %d.", packet_length, #packet - 4)
+  if #packet < 5 then
+    stdnse.debug1("Invalid SSH-2 packet length %d.", #packet)
     return nil
   end
-  local payload = string.sub(packet, offset, offset + payload_length)
-  return payload
+  local packet_length, padding_length, offset = string.unpack( ">I4B", packet )
+  if packet_length ~= #packet - 4 then
+    stdnse.debug1("SSH-2 packet length mismatch: declared packet length is %d but actual only %d.", packet_length, #packet - 4)
+    return nil
+  end
+  return string.sub(packet, offset, offset + packet_length - padding_length - 2)
 end
 
 --- Build a <code>kexdh_init</code> packet.
