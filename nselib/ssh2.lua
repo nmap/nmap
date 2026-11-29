@@ -213,14 +213,14 @@ end
 --  the written on the SSH packet.
 --
 --  @param buffer The receive buffer
---  @return packet_length, packet_length or nil
+--  @return couple packet_length, packet_length or nil
 --  the return is similar to the lua function string:find()
-check_packet_length = function( buffer )
+local check_packet_length = function( buffer )
   if #buffer < 4 then return nil end -- not enough data in buffer for int
-  local packet_length, offset = string.unpack( ">I4", buffer )
-  assert(packet_length)
-  if packet_length + 4 > buffer:len() then return nil end
-  return packet_length+4, packet_length+4
+  local packet_length = string.unpack( ">I4", buffer )
+  local total = 4 + packet_length
+  if total > #buffer then return nil end
+  return total, total
 end
 
 --- Receives a complete SSH packet, even if fragmented
