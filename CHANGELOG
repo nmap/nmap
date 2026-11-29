@@ -13,6 +13,8 @@ o [NSE][GH#3593] Fixed an issue causing RDP scripts to crash with `attempt to
 o [NSE][GH#3307] ASN.1 sequence encoding in the iec61850mms library was broken.
   [RyugaXhypeR]
 
+o [NSE] HTTP redirects were followed even if requested not to. [nnposter]
+
 o [NSE] Script ssh-hostkey has been improved to rectify multiple issues
   related to known_hosts support:
   - Added support for entries with markers
