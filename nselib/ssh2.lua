@@ -434,7 +434,9 @@ fetch_host_key = function( host, port, host_key_algo )
   local kex_payload = nil -- payload to send to the server to obtain a hostkey
   local kex_reply_code = nil -- expected reply code from the server
   if kex_algo:find("^diffie%-hellman%-group%d+") then
-    local group = MODP_GROUPS[tonumber(kex_algo:match("%d+"))]
+    local groupid = tonumber(kex_algo:match("%d+"))
+    if groupid == 1 then groupid = 2 end -- SSH group1 KEX uses MODP group2
+    local group = MODP_GROUPS[groupid]
     -- e = g^x mod p
     local g = openssl.bignum_dec2bn(tostring(group.gen))
     local x = openssl.bignum_pseudo_rand(group.q)
