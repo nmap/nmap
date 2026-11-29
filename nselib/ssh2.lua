@@ -288,7 +288,7 @@ transport.kexdh_init = function( e )
 end
 
 --- Build a <code>kexdh_gex_request</code> packet.
-transport.kexdh_request = function( min, n, max )
+transport.kexdh_gex_request = function( min, n, max )
   return string.pack( ">BI4I4I4", SSH2.SSH_MSG_KEX_DH_GEX_REQUEST, min, n, max )
 end
 
@@ -442,7 +442,7 @@ fetch_host_key = function( host, port, host_key_algo )
     kex_payload = transport.kexdh_init(openssl.bignum_mod_exp(g, x, p))
     kex_reply_code = SSH2.SSH_MSG_KEXDH_REPLY
   elseif kex_algo:find("^diffie%-hellman%-group%-exchange%-") then
-    packet = transport.build(transport.kexdh_request(1024, 1024, 8192))
+    packet = transport.build(transport.kexdh_gex_request(1024, 1024, 8192))
     status = socket:send(packet)
     if not status then socket:close(); return end
 
