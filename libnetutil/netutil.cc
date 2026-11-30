@@ -3386,7 +3386,7 @@ int read_reply_pcap(pcap_t *pd, long to_usec,
       /* Offset may be different in the case of 802.1Q */
       if (*datalink == DLT_EN10MB) {
         /* Skip over 802.1Q tags; 802.1ad allows more than one */
-        for (l2len = *offset; l2len <= (*head)->caplen; l2len += 4) {
+        for (l2len = ioffset; l2len <= (*head)->caplen; l2len += 4) {
           ethertype = ntohs(*(uint16_t *)(*p + l2len - 2));
           if (ethertype != ETH_TYPE_8021Q && ethertype != ETH_TYPE_8021AD) break;
         }
