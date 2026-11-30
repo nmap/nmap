@@ -425,8 +425,8 @@ public:
       mark_as_done(req, false);
     }
     while (!deferred_reqs.empty()) {
-      request *req = new_reqs.front();
-      new_reqs.pop_front();
+      request *req = deferred_reqs.front();
+      deferred_reqs.pop_front();
       mark_as_done(req, false);
     }
     clear_done();
