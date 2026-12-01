@@ -820,21 +820,23 @@ const char *arppackethdrinfo(const u8 *packet, u32 len, int detail){
   u8  *plen = (u8 *)(packet+5);
   u16 *op = (u16 *)(packet+6);
   u8 *sMAC= (u8 *)(packet+8);
-  u32 *sIP = (u32 *)(packet+14);
+  u32 sIP;
+  memcpy(&sIP, packet+14, sizeof(sIP));
   u8 *tMAC = (u8 *)(packet+18);
-  u32 *tIP = (u32 *)(packet+24);
+  u32 tIP;
+  memcpy(&tIP, packet+24, sizeof(tIP));
 
   int rem = sizeof(protoinfo);
   int n = 0;
   if( ntohs(*op) == 1 ){ /* ARP Request */
-    n = Snprintf(protoinfo, rem, "ARP who has %s? ", IPtoa(*tIP));
+    n = Snprintf(protoinfo, rem, "ARP who has %s? ", IPtoa(tIP));
     if (n < rem) {
       rem -= n;
-      Snprintf(protoinfo + n, rem, "Tell %s", IPtoa(*sIP));
+      Snprintf(protoinfo + n, rem, "Tell %s", IPtoa(sIP));
     }
   }
   else if( ntohs(*op) == 2 ){ /* ARP Reply */
-    Snprintf(protoinfo, sizeof(protoinfo), "ARP reply %s is at %s", IPtoa(*sIP), MACtoa(sMAC));
+    Snprintf(protoinfo, sizeof(protoinfo), "ARP reply %s is at %s", IPtoa(sIP), MACtoa(sMAC));
   }
   else if( ntohs(*op) == 3 ){ /* RARP Request */
     n = Snprintf(protoinfo, rem, "RARP who is %s? ", MACtoa(tMAC));
@@ -844,14 +846,14 @@ const char *arppackethdrinfo(const u8 *packet, u32 len, int detail){
     }
   }
   else if( ntohs(*op) ==4 ){ /* RARP Reply */
-    Snprintf(protoinfo, sizeof(protoinfo), "RARP reply: %s is at %s", MACtoa(tMAC), IPtoa(*tIP) );
+    Snprintf(protoinfo, sizeof(protoinfo), "RARP reply: %s is at %s", MACtoa(tMAC), IPtoa(tIP) );
   }
   else{
     n = Snprintf(protoinfo, rem, "HTYPE:%04X PTYPE:%04X HLEN:%d PLEN:%d OP:%04X SMAC:%s SIP:%s ",
-            *htype, *ptype, *hlen, *plen, *op, MACtoa(sMAC), IPtoa(*sIP));
+            *htype, *ptype, *hlen, *plen, *op, MACtoa(sMAC), IPtoa(sIP));
     if (n < rem) {
       rem -= n;
-      Snprintf(protoinfo + n, rem, "DMAC:%s DIP:%s", MACtoa(tMAC), IPtoa(*tIP));
+      Snprintf(protoinfo + n, rem, "DMAC:%s DIP:%s", MACtoa(tMAC), IPtoa(tIP));
     }
   }
  return protoinfo;
