@@ -790,7 +790,7 @@ size_t UltraScanInfo::getCompletionFraction(size_t *denominator) const {
   /* Get the completion fraction for each incomplete host. */
   for (hostI = incompleteHosts.begin(); hostI != incompleteHosts.end(); hostI++) {
     const HostScanStats *host = *hostI;
-    int maxtries = host->allowedTryno(NULL, NULL);
+    int maxtries = host->allowedTryno(NULL, NULL) + 1;
 
     total += maxtries * (gstats->numprobes - host->ports_finished);
   }
