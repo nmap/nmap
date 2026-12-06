@@ -1275,7 +1275,7 @@ do
   end
 
   if cnse.script_timeout and cnse.script_timeout > 0 then
-    print_debug(1, "Set script-timeout as: %d seconds", cnse.script_timeout);
+    print_debug(1, "Set script-timeout as: %g seconds", cnse.script_timeout);
   end
 
   args = concat(args, ",");

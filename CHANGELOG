@@ -10,6 +10,9 @@ o [GH#3603] Fixed the issue where the same source port number was used for all
 o [NSE][GH#3593] Fixed an issue causing RDP scripts to crash with `attempt to
   call a table value`. [@ttrampus]
 
+o [NSE][GH#3640] Script execution no longer crashes when the --script-timeout
+  value does not amount to a whole number of seconds. [LeAnne Lis]
+
 o [NSE][GH#3307] ASN.1 sequence encoding in the iec61850mms library was broken.
   [RyugaXhypeR]
 
