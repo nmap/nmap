@@ -11246,7 +11246,10 @@ match http-proxy m|^HTTP/1\.1 302 Found\r\nLocation: https://[\w.-]*:8015/\r\nCo
 match http-proxy m|^HTTP/1\.1 200 OK\r\nContent-Length: [45]\d\d\d\r\nConnection: [Cc]lose\r\nCache-Control: no-cache\r\nContent-Type: text/html(?:; charset=utf-8)?\r\nX-Frame-Options: SAMEORIGIN\r\n(?:X-XSS-Protection: 1; mode=block\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'self'\r\n)?\r\n<!DOCTYPE html>\n<html lang="en">\n| p/FortiGuard Web Filtering/
 match http-proxy m|^HTTP/1\.1 403 Forbidden\r\nX-Frame-Options: SAMEORIGIN\r\nX-XSS-Protection: 1; mode=block\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'self'\r\nContent-Type: text/html; charset="utf-8"\r\nContent-Length: [45]\d\d\d\r\nConnection: Close\r\n\r\n<!DOCTYPE html>\n<html lang="en">\n| p/FortiGuard Web Filtering/
 
-match http-proxy m|^HTTP/1\.0 200 OK\r\n\r\n$| p/sslstrip/
+# Servers that send the status line and the body in separate writes (TightVNC
+# httpd) can look like this on the first read, so keep reading. sslstrip is
+# identified by its reply to RTSPRequest.
+softmatch http-proxy m|^HTTP/1\.0 200 OK\r\n\r\n$| p/sslstrip/
 
 # No info on what this is yet
 softmatch http-proxy m|^HTTP/1\.1 400 Bad request\r\nContent-Length: 53\r\nContent-Type: text/html\r\n\r\nCan't do transparent proxying without a Host: header\.|
@@ -12298,6 +12301,9 @@ ports 80,554,3052,3372,5000,7000,7070,8080,10000
 sslports 322
 fallback GetRequest
 
+# sslstrip echoes the request's protocol and sends no headers. An RTSP server
+# must send CSeq, so this bare reply is not one.
+match http-proxy m|^RTSP/1\.0 200 OK\r\n\r\n$| p/sslstrip/
 match raop m|^RTSP/1\.0 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"raop\", nonce=\"[0-9A-F]{40}\"\r\nContent-Length: 0\r\n\r\n$| p/Remote Audio Output Protocol/ i/Rogue Amoeba Airfoil speakers/ d/media device/
 
 match rtsp m|^RTSP/1\.0 200 OK\r\nCSeq: 0\r\nDate: .*\r\nServer: RealServer Version (\d[-.\w]+) \(win32\)\r\n| p/Realserver RTSP/ v/$1/ o/Windows/ cpe:/o:microsoft:windows/a
