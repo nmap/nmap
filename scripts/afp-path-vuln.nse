@@ -1,4 +1,5 @@
 local afp = require "afp"
+local creds = require "creds"
 local nmap = require "nmap"
 local shortport = require "shortport"
 local stdnse = require "stdnse"
@@ -129,7 +130,7 @@ action = function(host, port)
   local status, response, shares
   local afp_helper = afp.Helper:new()
   local args = nmap.registry.args
-  local users = nmap.registry.afp or { ['nil'] = 'nil' }
+  local users = {}
   local vulnerable = false
 
   local MAX_FILES = 5
@@ -157,8 +158,21 @@ Directory traversal vulnerability in AFP Server in Apple Mac OS X before
   local report = vulns.Report:new(SCRIPT_NAME, host, port)
 
   if ( args['afp.username'] ) then
-    users = {}
     users[args['afp.username']] = args['afp.password']
+  else
+    -- registry from afp-brute (backward compatibility)
+    for u, p in pairs(nmap.registry.afp or {}) do
+      users[u] = p
+    end
+    -- creds library
+    local c = creds.Credentials:new(creds.ALL_DATA, host, port)
+    for cred in c:getCredentials(creds.State.VALID + creds.State.PARAM) do
+      users[cred.user] = cred.pass
+    end
+    -- No User Authentication
+    if next(users) == nil then
+      users = { ['nil'] = 'nil' }
+    end
   end
 
   for username, password in pairs(users) do
