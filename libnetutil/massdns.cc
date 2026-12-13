@@ -384,6 +384,8 @@ protected:
 };
 
 static void null_status_cb(const DNS::Stats *stat) { (void) stat; }
+static void null_log_func(int lvl, const char *s, ...)
+  __attribute__((format(printf, 2, 3)));
 static void null_log_func(int lvl, const char *s, ...) { (void) lvl; (void) s; }
 
 namespace DNS {
@@ -423,8 +425,8 @@ public:
       mark_as_done(req, false);
     }
     while (!deferred_reqs.empty()) {
-      request *req = new_reqs.front();
-      new_reqs.pop_front();
+      request *req = deferred_reqs.front();
+      deferred_reqs.pop_front();
       mark_as_done(req, false);
     }
     clear_done();
@@ -474,7 +476,7 @@ private:
   Stats stat;
   int *read_timeouts;
   void (*status_cb)(const Stats *);
-  void (*log_func)(int lvl, const char *, ...);
+  Resolver::log_func_t log_func;
 
   void init_host_cache();
   void platform_get_servers();
@@ -554,7 +556,7 @@ void DNS::Resolver::setStatusCallback(void (*callback)(const DNS::Stats *))
   impl->status_cb = callback;
 }
 
-void DNS::Resolver::setLogFunc(void (*log_func)(int lvl, const char *, ...))
+void DNS::Resolver::setLogFunc(log_func_t log_func)
 {
   impl->log_func = log_func;
 }
@@ -568,9 +570,14 @@ void DNS::Resolver::setSource(const char *device, const struct sockaddr_storage 
     // Source addr can be set by -e, so unless user specifically asked to
     // spoof, also grab the source for the other address family.
     if (!spoof && (device && *device)) {
-      int af = src->ss_family == AF_INET ? AF_INET6 : AF_INET;
+      size_t sslen = sizeof(struct sockaddr_in);
+      int af = AF_INET;
+      if (src->ss_family == AF_INET) {
+        af = AF_INET6;
+        sslen = sizeof(struct sockaddr_in6);
+      }
       if (-1 != devname2ipaddr(device, af, &impl->src2)) {
-        impl->sslen2 = sizeof(struct sockaddr_storage);
+        impl->sslen2 = sslen;
       }
     }
   }
@@ -836,7 +843,7 @@ void DNS::ResolverImpl::output_summary(const DNS::Stats &stat) {
     prev = 0;
 
   if (tp - SUMMARY_DELAY >= prev || tp == stat.actual) {
-    log_func(1, "mass_dns: %.2fs %d/%d [#: %lu, OK: %d, NX: %d, DR: %d, SF: %d, TR: %d, SY: %d]\n",
+    log_func(1, "mass_dns: %d/%d [#: %lu, OK: %d, NX: %d, DR: %d, SF: %d, TR: %d, SY: %d]\n",
                     tp, stat.actual,
                     (unsigned long) servs.size(), stat.ok, stat.nx,
                     stat.dropped, stat.sf, stat.trans, stat.system);

@@ -1300,7 +1300,7 @@ const char *ProbeMode::getBPFFilterString(){
                 skip_icmp_matching=true;
             break;
         }
-        /* We have an specific ICMP type to look for */
+        /* We have a specific ICMP type to look for */
         filter << "(icmp and icmp[icmptype]";
       }
         if(!skip_icmp_matching){
@@ -1833,7 +1833,7 @@ void ProbeMode::probe_tcpconnect_event_handler(nsock_pool nsp, nsock_event nse, 
     break;
 
 
-    /* We need to start an scheduled TCP Handshake. Theoretically in this
+    /* We need to start a scheduled TCP Handshake. Theoretically in this
      * case we can trust the supplied "mydata" structure because all our timers
      * have the same exact time and Nsock should do FIFO with list of timer
      * events.  Additionally, even if that failed, more than MAX_PKT timer
@@ -1845,16 +1845,11 @@ void ProbeMode::probe_tcpconnect_event_handler(nsock_pool nsp, nsock_event nse, 
             nping_fatal(QT_3, "tcpconnect_event_handler():2: NULL value supplied.");
 
         /* Fill the appropriate sockaddr for the connect() call */
+        mypacket->target->getTargetSockAddr(&to, &sslen);
         if( o.getIPVersion() == IP_VERSION_6 ){
-            to6->sin6_addr=mypacket->target->getIPv6Address();
-            to6->sin6_family = AF_INET6;
             to6->sin6_port  = htons( mypacket->dstport );
-            sslen=sizeof(struct sockaddr_in6);
         }else{
-            to4->sin_addr=mypacket->target->getIPv4Address();
-            to4->sin_family = AF_INET;
             to4->sin_port  = htons( mypacket->dstport );
-            sslen=sizeof(struct sockaddr_in);
         }
 
         /* We need to keep many IODs open in parallel but we don't allocate
@@ -1871,7 +1866,7 @@ void ProbeMode::probe_tcpconnect_event_handler(nsock_pool nsp, nsock_event nse, 
 
         /* Set socket source address. This allows setting things like custom source port */
         struct sockaddr_storage ss;
-        nsock_iod_set_localaddr(fds[packetno%max_iods], o.getSourceSockAddr(&ss), sizeof(sockaddr_storage));
+        nsock_iod_set_localaddr(fds[packetno%max_iods], o.getSourceSockAddr(&ss), sslen);
         /*Set socket options for REUSEADDR*/
         //setsockopt(nsock_iod_get_sd(fds[packetno%max_iods]),SOL_SOCKET,SO_REUSEADDR,&optval,sizeof(optval));
 
@@ -2048,22 +2043,17 @@ void ProbeMode::probe_udpunpriv_event_handler(nsock_pool nsp, nsock_event nse, v
 
 
 
-    /* We need to start an scheduled UDP packet transmission. */
+    /* We need to start a scheduled UDP packet transmission. */
     case NSE_TYPE_TIMER:
         if( mypacket==NULL )
             nping_fatal(QT_3, "udpunpriv_event_handler():: NULL value supplied.");
 
         /* Fill the appropriate sockaddr for the connect() call */
+        mypacket->target->getTargetSockAddr(&to, &sslen);
         if( o.getIPVersion() == IP_VERSION_6 ){
-            to6->sin6_addr=mypacket->target->getIPv6Address();
-            to6->sin6_family = AF_INET6;
             to6->sin6_port  = htons( mypacket->dstport );
-            sslen=sizeof(struct sockaddr_in6);
         }else{
-            to4->sin_addr=mypacket->target->getIPv4Address();
-            to4->sin_family = AF_INET;
             to4->sin_port  = htons( mypacket->dstport );
-            sslen=sizeof(struct sockaddr_in);
         }
 
         /* We need to keep many IODs open in parallel but we don't allocate
@@ -2080,7 +2070,7 @@ void ProbeMode::probe_udpunpriv_event_handler(nsock_pool nsp, nsock_event nse, v
 
         /* Set socket source address. This allows setting things like custom source port */
         struct sockaddr_storage ss;
-        nsock_iod_set_localaddr(fds[packetno%max_iods], o.getSourceSockAddr(&ss), sizeof(sockaddr_storage));
+        nsock_iod_set_localaddr(fds[packetno%max_iods], o.getSourceSockAddr(&ss), sslen);
 
 
         /* I dunno if it's safe to schedule an nsock_write before we

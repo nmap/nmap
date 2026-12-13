@@ -1875,6 +1875,23 @@ int sockaddr_equal_zero(const struct sockaddr_storage *s) {
   return 0;
 }
 
+socklen_t sockaddr_get_len(const struct sockaddr_storage *ss)
+{
+  socklen_t ss_len = sizeof(*ss);
+#if HAVE_SOCKADDR_SA_LEN
+  if (((const struct sockaddr *)ss)->sa_len > 0) {
+    ss_len = ((const struct sockaddr *)ss)->sa_len;
+  } else
+#endif
+    if (ss->ss_family == AF_INET) {
+      ss_len = sizeof(struct sockaddr_in);
+    }
+    else if (ss->ss_family == AF_INET6) {
+      ss_len = sizeof(struct sockaddr_in6);
+    }
+  return ss_len;
+}
+
 /* This is a helper for getsysroutes_dnet. Once the table of routes is in
    place, this function assigns each to an interface and removes any routes
    that can't be assigned. */
@@ -2083,6 +2100,7 @@ int islocalhost(const struct sockaddr_storage *ss) {
 static int set_sockaddr(struct sockaddr_storage *ss, int af, void *data) {
   struct sockaddr_in *sin;
   struct sockaddr_in6 *sin6;
+  memset(ss, 0, sizeof(*ss));
 
   ss->ss_family = af;
   if (af == AF_INET) {
@@ -2362,6 +2380,10 @@ static int get_srcaddr(const struct sockaddr_storage *dst,
   rc = getsockname(fd, (struct sockaddr *) src, &len);
   if (rc == -1)
     netutil_fatal("%s: can't getsockname: %s", __func__, socket_strerror(socket_errno()));
+  if (src->ss_family == AF_INET)
+    ((struct sockaddr_in *) src)->sin_port = 0;
+  else if (src->ss_family == AF_INET6)
+    ((struct sockaddr_in6 *) src)->sin6_port = 0;
 
   close(fd);
   return 0;
@@ -3297,6 +3319,8 @@ int read_reply_pcap(pcap_t *pd, long to_usec,
   int badcounter = 0;
   struct timeval tv_start, tv_end;
   int ioffset;
+  size_t l2len;
+  unsigned ethertype;
 
   if (!pd)
     netutil_fatal("NULL packet device passed to %s", __func__);
@@ -3359,11 +3383,14 @@ int read_reply_pcap(pcap_t *pd, long to_usec,
     }
 
     if (pcap_status == 1 && *p != NULL) {
-      /* Offset may be different in the case of 802.1q */
-      if (*datalink == DLT_EN10MB
-          && (*head)->caplen >= sizeof(struct eth_hdr)
-          && 0 == memcmp((*p) + offsetof(struct eth_hdr, eth_type), "\x81\x00", 2)) {
-        *offset += 4;
+      /* Offset may be different in the case of 802.1Q */
+      if (*datalink == DLT_EN10MB) {
+        /* Skip over 802.1Q tags; 802.1ad allows more than one */
+        for (l2len = ioffset; l2len <= (*head)->caplen; l2len += 4) {
+          ethertype = ntohs(*(uint16_t *)(*p + l2len - 2));
+          if (ethertype != ETH_TYPE_8021Q && ethertype != ETH_TYPE_8021AD) break;
+        }
+        *offset = l2len;
       }
       if (accept_callback(*p, *head, *datalink, *offset)) {
         break;

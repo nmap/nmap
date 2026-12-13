@@ -70,15 +70,17 @@
 /* A fancy logging system to allow this file to take advantage of different logging
    systems used by various programs */
 
-static void default_log_user(const char * a, ...){};
+static void default_log_user(const char * a, ...)
+  __attribute__((format(printf, 1, 2)));
+static void default_log_user(const char * a, ...) { (void) a; }
+static void default_log_debug(const char * a, ...)
+  __attribute__((format(printf, 1, 2)));
+static void default_log_debug(const char * a, ...) { (void) a; }
 
-static void (*log_user)(const char *, ...) = default_log_user;
+nbase_log_t log_user = default_log_user;
+nbase_log_t log_debug = default_log_debug;
 
-static void default_log_debug(const char * a, ...){};
-
-static void (*log_debug)(const char *, ...) = default_log_debug;
-
-void nbase_set_log(void (*log_user_func)(const char *, ...),void (*log_debug_func)(const char *, ...)){
+void nbase_set_log(nbase_log_t log_user_func, nbase_log_t log_debug_func) {
     if (log_user_func == NULL)
         log_user = default_log_user;
     else
@@ -230,7 +232,7 @@ static u32 common_mask(u32 a, u32 b)
 static u32 next_bit_is_one(u32 mask, u32 value) {
   if (mask == 0) {
     /* no masked bits, check the first bit. */
-    return ((1<<31) & value);
+    return (((u32)1<<31) & value);
   }
   else if (mask == U32_ALL_BITS) {
     /* Imaginary bit off the end we will say is 0 */
@@ -329,8 +331,11 @@ static void trie_split (struct trie_node *this, const u32 *addr, const u32 *mask
       /* Addrs have more bits in common than we care about for this node. */
       new_mask[i] = this->mask[i];
     }
-    if (new_mask[i] > mask[i]) {
-      /* new addr's mask is broader, so this node is superseded. */
+    if (new_mask[i] > mask[i]
+        || (new_mask[i] == mask[i] && mask[i] != U32_ALL_BITS)) {
+      /* new addr's mask is no longer than the common prefix, so this node is
+       * superseded. Equal full words don't count: the new mask continues in
+       * the next word, so keep comparing. */
       this->mask[i] = mask[i];
       for (i++; i < 4; i++) {
         this->mask[i] = 0;
@@ -388,7 +393,7 @@ static void _trie_insert (struct trie_node *parent, const u32 *addr, const u32 *
   struct trie_node *this = NULL;
   int i = 0;
 
-  if ((1<<31) & addr[0]) {
+  if (((u32)1<<31) & addr[0]) {
     /* First bit is 1, so insert on ones branch */
     insert_branch = &parent->next_bit_one;
   }
@@ -571,13 +576,13 @@ static void trie_insert (struct trie_node *this, const struct sockaddr *sa, int 
     log_debug("Bad netmask length %d for address family %u, address not inserted.", bits, sa->sa_family);
     return;
   }
-  return trie_insert_addr(this, addr, mask);
+  trie_insert_addr(this, addr, mask);
 }
 
 static void trie_insert_addr (struct trie_node *this, const u32 *addr, const u32 *mask)
 {
   /* Special cases for /0 and /1 */
-  if (mask[0] <= (1<<31)) {
+  if (mask[0] <= ((u32)1<<31)) {
     if (mask[0] == 0 || (mask[0] & addr[0]) != 0) {
       trie_free(this->next_bit_one);
       this->next_bit_one = TRIE_NODE_TRUE;
@@ -684,7 +689,7 @@ static int trie_match (const struct trie_node *this, const struct sockaddr *sa)
     return 0;
   }
   /* Manually check first bit to decide which branch to match against */
-  if ((1<<31) & addr[0]) {
+  if (((u32)1<<31) & addr[0]) {
     return _trie_match(this->next_bit_one, addr);
   }
   else {
@@ -823,7 +828,7 @@ int addrset_add_spec(struct addrset *set, const char *spec, int af, int dns)
         }
         address_to_string(addr->ai_addr, addr->ai_addrlen, addr_string, sizeof(addr_string));
         trie_insert(af_trie(set, addr->ai_family), addr->ai_addr, netmask_bits);
-        log_debug("Add IP %s/%d to addrset (trie).", addr_string, netmask_bits);
+        log_debug("Add IP %s/%ld to addrset (trie).", addr_string, netmask_bits);
       }
       free(local_spec);
       freeaddrinfo(addrs);

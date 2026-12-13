@@ -1706,7 +1706,7 @@ end
 -- @return url table as returned by <code>url.parse</code> or nil if there's no
 --         redirect taking place
 function parse_redirect(host, port, path, response)
-  if ( not(tostring(response.status):match("^30[01237]$")) or
+  if ( not(tostring(response.status):find("^30[012378]$")) or
        not(response.header) or
        not(response.header.location) ) then
     return nil
@@ -1739,7 +1739,7 @@ local ret_false = function () return false end
 -- @return redirect_ok function used to validate HTTP redirects
 local function get_redirect_ok(host, port, options)
   if ( options ) then
-    if not options.redirect_ok then
+    if options.redirect_ok == false then -- NB: false specifically, not nil
       return ret_false
     elseif( "function" == type(options.redirect_ok) ) then
       return options.redirect_ok(host, port)

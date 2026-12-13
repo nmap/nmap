@@ -123,12 +123,10 @@
 #endif
 
 /* To get the version number only. */
-#ifdef WIN32
-#include "libdnet-stripped/include/dnet_winconfig.h"
-#else
-#include "libdnet-stripped/include/config.h"
+#include "dnet.h"
+#ifndef HAVE_DNET_LIB_VERSION
+#define dnet_lib_version() ("system")
 #endif
-#define DNET_VERSION VERSION
 
 #ifdef LINUX
 /* Check for Windows Subsystem for Linux (WSL) */
@@ -139,6 +137,8 @@
 #include <sstream>
 #include <vector>
 #include <cmath>
+#include <cerrno>
+#include <inttypes.h>
 
 /* global options */
 extern char *optarg;
@@ -2573,7 +2573,7 @@ int gather_logfile_resumption_state(char *fname, int *myargc, char ***myargv) {
   /* Ensure the log file ends with a newline */
   filestr[filelen - 1] = '\n';
   if (munmap(filestr, filelen) != 0)
-    gh_perror("%s: error in munmap(%p, %ld)", __func__, filestr, filelen);
+    gh_perror("%s: error in munmap(%p, %" PRId64 ")", __func__, filestr, filelen);
 
   return 0;
 }
@@ -2877,9 +2877,9 @@ static void display_nmap_version() {
 #endif
 
 #ifdef DNET_INCLUDED
-  with.push_back(std::string("nmap-libdnet-") + DNET_VERSION);
+  with.push_back(std::string("nmap-libdnet-") + dnet_lib_version());
 #else
-  with.push_back(std::string("libdnet-") + DNET_VERSION);
+  with.push_back(std::string("libdnet-") + dnet_lib_version());
 #endif
 
 #if HAVE_IPV6

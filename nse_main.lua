@@ -144,7 +144,11 @@ do -- Add loader to look in nselib/?.lua (nselib/ can be in multiple places)
       return "\n\tNSE failed to find "..name.." in search paths.";
     end
   end
-  insert(package.searchers, 1, loader);
+  -- Replace all file-path searchers with our fetchfile searcher
+  package.searchers = {
+    package.searchers[1], -- Original preload searcher
+    loader, -- Our fetchfile searcher
+  }
 end
 
 local lpeg = require "lpeg";
@@ -289,6 +293,11 @@ local function K (a)
 end
 
 local REQUIRE_ERROR = {};
+setmetatable(REQUIRE_ERROR, {
+    __tostring = function()
+      return "required module unavailable in this configuration"
+    end
+  })
 rawset(stdnse, "silent_require", function (...)
   local status, mod = pcall(require, ...);
   if not status then
@@ -633,7 +642,7 @@ do
     local status, e = resume(co); -- Get the globals it loads in env
     if not status then
       if quiet_errors[e] then
-        print_verbose(1, "Failed to load '%s'.", filename);
+        print_verbose(1, "Failed to load '%s': %s", filename, e);
         return nil;
       else
         log_error("Failed to load %s:\n%s", filename, traceback(co, e));
@@ -1266,7 +1275,7 @@ do
   end
 
   if cnse.script_timeout and cnse.script_timeout > 0 then
-    print_debug(1, "Set script-timeout as: %d seconds", cnse.script_timeout);
+    print_debug(1, "Set script-timeout as: %g seconds", cnse.script_timeout);
   end
 
   args = concat(args, ",");

@@ -640,6 +640,11 @@ static int panic (lua_State *L)
   return 0;
 }
 
+static int nse_lib_unavailable (lua_State *L) {
+  const char *modname = luaL_optstring(L, 1, "module");
+  return luaL_error(L, "module '%s' unavailable in this configuration", modname);
+}
+
 static void set_nmap_libraries (lua_State *L)
 {
   static const luaL_Reg libs[] = {
@@ -649,20 +654,31 @@ static void set_nmap_libraries (lua_State *L)
     {LPEGLIBNAME, luaopen_lpeg},
 #ifdef HAVE_LIBSSH2
     {LIBSSH2LIBNAME, luaopen_libssh2},
+#else
+    {LIBSSH2LIBNAME, nse_lib_unavailable},
 #endif
 #ifdef HAVE_OPENSSL
     {OPENSSLLIBNAME, luaopen_openssl},
+#else
+    {OPENSSLLIBNAME, nse_lib_unavailable},
 #endif
 #ifdef HAVE_LIBZ
     {NSE_ZLIBNAME, luaopen_zlib},
+#else
+    {NSE_ZLIBNAME, nse_lib_unavailable},
 #endif
+    /* Libraries removed from nselib in earlier releases */
+    {"bit", nse_lib_unavailable},
+    {"pcre", nse_lib_unavailable},
     {NULL, NULL}
   };
 
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
   for (int i = 0; libs[i].name; i++) {
-    luaL_requiref(L, libs[i].name, libs[i].func, 1);
-    lua_pop(L, 1);
+    lua_pushcfunction(L, libs[i].func);
+    lua_setfield(L, -2, libs[i].name);
   }
+  lua_pop(L, 1);  // remove PRELOAD table
 }
 
 static int init_main (lua_State *L)
@@ -954,6 +970,13 @@ void open_nse (void)
       fatal("%s: failed to open a Lua state!", SCRIPT_ENGINE);
     lua_atpanic(L_NSE, panic);
     lua_settop(L_NSE, 0);
+
+    /* Do not allow environment variables to override the module search path.
+     * We do this here instead of in init_main to ensure we control all
+     * standard library loads as well.
+     */
+    lua_pushboolean(L_NSE, 1);
+    lua_setfield(L_NSE, LUA_REGISTRYINDEX, "LUA_NOENV");
 
     lua_pushcfunction(L_NSE, nseU_traceback);
     lua_pushcfunction(L_NSE, init_main);

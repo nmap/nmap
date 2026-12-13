@@ -50,6 +50,7 @@ typedef struct nse_nsock_udata
 {
   nsock_iod nsiod;
   int timeout;
+  bool eof;
 
   lua_State *thread;
 
@@ -116,8 +117,8 @@ static char *hexify (const unsigned char *str, size_t len)
 {
   char *ret = NULL;
   if (len <= 32) {
-    int newlen = len;
-    for (int i=0; i < len && newlen < 2*len; i++) {
+    unsigned int newlen = len;
+    for (unsigned int i=0; i < len && newlen < 2*len; i++) {
       if (!isprint((int)(unsigned char) str[i])) {
         newlen += 3; // '\\', 'x', and hex nibble
       }
@@ -125,7 +126,7 @@ static char *hexify (const unsigned char *str, size_t len)
     if (newlen < 2*len) {
       newlen++; //ensure space for \0
       ret = (char *) safe_zalloc(newlen);
-      for (int i=0; i < len && newlen > 0;) {
+      for (unsigned int i=0; i < len && newlen > 0;) {
         unsigned char c = str[i];
         if (isprint((int) c)) {
           ret[i++] = (char) c;
@@ -133,7 +134,7 @@ static char *hexify (const unsigned char *str, size_t len)
         }
         else {
           int written = Snprintf(ret + i, newlen, "\\x%02x", c);
-          if (written < 0)
+          if (written < 0 || (unsigned int) written > newlen)
             break;
           i += written;
           newlen -= written;
@@ -656,11 +657,19 @@ static int l_sendto (lua_State *L)
 
 }
 
+static int l_eof (lua_State *L)
+{
+  nse_nsock_udata *nu = check_nsock_udata(L, 1, false);
+  lua_pushboolean(L, nu->eof);
+  return 1;
+}
+
 static void receive_callback (nsock_pool nsp, nsock_event nse, void *udata)
 {
   nse_nsock_udata *nu = (nse_nsock_udata *) udata;
   lua_State *L = nu->thread;
   assert(nse_type(nse) == NSE_TYPE_READ);
+  nu->eof = nse_eof(nse);
   if (nse_status(nse) == NSE_STATUS_SUCCESS)
   {
     int len;
@@ -769,9 +778,7 @@ static int receive_buf (lua_State *L, int status, lua_KContext ctx)
   }
   else /* string */
   {
-    lua_getglobal(L, "string");
-    lua_getfield(L, -1, "find");
-    lua_replace(L, -2);
+    lua_getfield(L, 2, "find");
     lua_pushvalue(L, 5);
     lua_pushvalue(L, 2);
     lua_call(L, 2, 2); /* we do not allow yields */
@@ -1179,6 +1186,7 @@ LUALIB_API int luaopen_nsock (lua_State *L)
     {"receive_lines", l_receive_lines},
     {"reconnect_ssl", l_reconnect_ssl},
     {"set_timeout", l_set_timeout},
+    {"eof", l_eof},
     {NULL, NULL}
   };
 
