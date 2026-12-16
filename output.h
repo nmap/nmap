@@ -201,6 +201,12 @@ void printosscanoutput(const Target *currenths);
 void printserviceinfooutput(const Target *currenths);
 
 #ifndef NOLUA
+/* Escape control characters to make a string safe to display on a terminal.
+   Keeps tab, newline, and printable ASCII. Every other byte becomes \xHH.
+   Defined in output.cc. NSE logging uses this so script output and log lines
+   follow the same rules. */
+std::string escape_for_screen(const std::string s);
+
 std::string protect_xml(const std::string s);
 
 /* Use this function to report NSE_PRE_SCAN and NSE_POST_SCAN results */

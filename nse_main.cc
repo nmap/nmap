@@ -7,6 +7,7 @@
 #include "timing.h"
 #include "Target.h"
 #include "nmap_tty.h"
+#include "output.h"
 #include "xml.h"
 
 #include "nse_main.h"
@@ -208,7 +209,13 @@ static int l_log_write(lua_State *L)
   static const char *const ops[] = {"stdout", "stderr", NULL};
   static const int logs[] = {LOG_STDOUT, LOG_STDERR};
   int log = logs[luaL_checkoption(L, 1, NULL, ops)];
-  log_write(log, "%s", luaL_checkstring(L, 2));
+  size_t len;
+  /* Internal NSE output (script help, engine messages) uses this entry
+     point rather than nmap.log_write. Keep it on the same screen rules,
+     and do not drop bytes that follow an embedded NUL. */
+  const char *msg = luaL_checklstring(L, 2, &len);
+  std::string safe = escape_for_screen(std::string(msg, len));
+  log_write(log, "%s", safe.c_str());
   return 0;
 }
 
