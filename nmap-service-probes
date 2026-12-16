@@ -2273,7 +2273,7 @@ match ms-wbt-server m|^\x03\0\0\t\x02\xf0\x80!\x80| p/xrdp/ cpe:/a:jay_sorg:xrdp
 # 0x52000000 = Mon Aug  5 12:41:52 2013
 # 0x7FFFFFFF = Mon Jan 18 21:14:07 2038
 # Calculating: perl -MPOSIX -le 'print ctime(0x7FFFFFFF)'
-match nagios-nsca m|^.{128}[\x52-\x7F]...$|s p/Nagios NSCA/
+match nagios-nsca m|^(?![\t\n\r\x20-\x7e]{128}).{128}[\x52-\x7F]...$|s p/Nagios NSCA/
 
 match nbd m|^NBDMAGIC\0\0B\x02\x81\x86\x12S| p/Network Block Device/ i/old handshake/ cpe:/a:wouter_verhelst:nbd/
 # see nbd/proto.txt

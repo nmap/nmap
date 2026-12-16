@@ -154,73 +154,76 @@ end
 
 --- check if there is a key in known_hosts file for the host that's being scanned
 --- and if there is, compare the keys
-local function check_keys(host, keys, f)
+local function check_keys(host, port, keys, known_keys)
   local keys_found = {}
-  for _,k in ipairs(keys) do
+  for _,k in pairs(keys) do
     table.insert(keys_found, k.full_key)
   end
   local keys_from_file = {}
   local same_key, same_key_hashed = {}, {}
-  local hostname = host.name == "" and nil or host.name
-  local possible_host_names = {hostname or nil, host.ip or nil, (hostname and host.ip) and ("%s,%s"):format(hostname, host.ip) or nil}
-  for _p, parts in ipairs(f) do
-    local lnumber = parts.linenumber
-    parts = parts.entry
-    local foundhostname = false
-    if #parts >= 3 then
-      -- the line might be hashed
-      if string.match(parts[1], "^|") then
+  local hostname = host.name ~= "" and host.name or nil
+  local possible_host_names = {host.ip, hostname}
+  for i, name in ipairs(possible_host_names) do
+    name = name:lower()
+    if port.number ~= 22 then --include the port
+      name = ("[%s]:%d"):format(name, port.number)
+    end
+    possible_host_names[i] = name
+  end
+  for _, known_key in ipairs(known_keys) do
+    if #known_key.entry >= 3 then
+      local lnumber = known_key.linenumber
+      -- ignore the leading marker, such as @cert-authority, if present
+      local entry_host_pos = known_key.entry[1]:sub(1, 1) == "@" and 2 or 1
+      local entry_host, entry_type, entry_key = table.unpack(known_key.entry, entry_host_pos)
+      local full_key = ("%s %s"):format(entry_type, entry_key)
+      if entry_host:sub(1, 3) == "|1|" then -- hostname hashed with HMAC-SHA1
         -- split the first part of the line - it contains base64'ed salt and hashed hostname
-        local parts_hostname = stringaux.strsplit("|", parts[1])
-        if #parts_hostname == 4 then
+        local host_parts = stringaux.strsplit("|", entry_host)
+        if #host_parts == 4 then
           -- check if the hash corresponds to the host being scanned
-          local salt = base64.dec(parts_hostname[3])
-          for _,name in ipairs(possible_host_names) do
-            local hash = base64.enc(openssl.hmac("SHA1", salt, name))
-            if parts_hostname[4] == hash then
-              stdnse.debug2("found a hash that matches: %s for hostname: %s", hash, name)
-              foundhostname = true
-              table.insert(keys_from_file, {name=name, key=("%s %s"):format(parts[2], parts[3]), lnumber=lnumber})
+          local salt = base64.dec(host_parts[3])
+          local hash = base64.dec(host_parts[4])
+          local found = false
+          for _, name in ipairs(possible_host_names) do
+            if hash == openssl.hmac("SHA1", salt, name) then
+              stdnse.debug2("found a hash that matches hostname: %s", name)
+              found = true
+              table.insert(keys_from_file, {name=name, key=full_key, lnumber=lnumber})
             end
           end
           -- Is the key the same but the hashed hostname isn't?
-          if not foundhostname then
-            for _, k in ipairs(keys_found) do
-              if ("%s %s"):format(parts[2], parts[3]) == k then
-                table.insert(same_key_hashed, {name="<unknown>", key=k, lnumber = lnumber})
-              end
-            end
+          if not found and tableaux.contains(keys_found, full_key) then
+            table.insert(same_key_hashed, {name="<unknown>", key=full_key, lnumber = lnumber})
           end
         end
-      else
-        if tableaux.contains(possible_host_names, parts[1]) then
-          stdnse.debug2("Found an entry that matches: %s", parts[1])
-          table.insert(keys_from_file, ("%s %s"):format(parts[2], parts[3]))
-        else
-          -- Is the key the same but the clear text hostname isn't?
-          for _, k in ipairs(keys_found) do
-            if ("%s %s"):format(parts[2], parts[3]) == k then
-              table.insert(same_key, {name=parts[1], key=("%s %s"):format(parts[2], parts[3]), lnumber=lnumber})
-            end
+      elseif entry_host:sub(1, 1) == "|" then -- unknown hostname hash type
+        stdnse.debug1("Found unexpected hostname hash format on line %d", lnumber)
+      else -- plain hostname (pattern matching is not supported here)
+        local hosts = stringaux.strsplit(",", entry_host:lower())
+        local found = false
+        for _, name in ipairs(possible_host_names) do
+          if tableaux.contains(hosts, name) then
+            stdnse.debug2("Found an entry that matches: %s", entry_host)
+            found = true
+            table.insert(keys_from_file, {name=entry_host, key=full_key, lnumber=lnumber})
           end
+        end
+        -- Is the key the same but the clear text hostname isn't?
+        if not found and tableaux.contains(keys_found, full_key) then
+          table.insert(same_key, {name=entry_host, key=full_key, lnumber=lnumber})
         end
       end
     end
   end
 
   local matched_keys, different_keys = {}, {}
-  local matched
 
   -- Compare the keys found for this hostname and update the counts.
-  for _,k in ipairs(keys_from_file) do
-    matched = false
-    for __,l in ipairs(keys_found) do
-      if l == k.key then
-        table.insert(matched_keys, k)
-        matched = true
-      end
-    end
-    if not matched then
+  for _, k in ipairs(keys_from_file) do
+    if tableaux.contains(keys_found, k.key) then
+      table.insert(matched_keys, k)
+    else
       table.insert(different_keys, k)
     end
   end
@@ -237,15 +240,15 @@ local function check_keys(host, keys, f)
       end
     }
     local good = {}
-    for __, gm in ipairs(matched_keys) do
+    for _, gm in ipairs(matched_keys) do
       setmetatable(gm, match_mt)
       good[#good+1] = gm
     end
-    for __, gm in ipairs(same_key) do
+    for _, gm in ipairs(same_key) do
       setmetatable(gm, match_mt)
       good[#good+1] = gm
     end
-    for __, gm in ipairs(same_key_hashed) do
+    for _, gm in ipairs(same_key_hashed) do
       setmetatable(gm, match_mt)
       good[#good+1] = gm
     end
@@ -254,7 +257,7 @@ local function check_keys(host, keys, f)
     end
 
     local wrong = {}
-    for __, gm in ipairs(different_keys) do
+    for _, gm in ipairs(different_keys) do
       setmetatable(gm, match_mt)
       wrong[#wrong+1] = gm
     end
@@ -263,6 +266,29 @@ local function check_keys(host, keys, f)
     end
   end
   return out
+end
+
+local HOST_KEY_ALGOS = {"ssh-dss", "ssh-rsa", "rsa-sha2-256", "rsa-sha2-512",
+  "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+  "ssh-ed25519", "ssh-mldsa44-ed25519"}
+
+local function fetch_host_keys (host, port, algos)
+  algos = algos or HOST_KEY_ALGOS
+  local keys = stdnse.output_table()
+
+  local ssh1key = ssh1.fetch_host_key(host, port)
+  if ssh1key then
+    keys[ssh1key.fingerprint] = ssh1key
+  end
+
+  for _, algo in ipairs(algos) do
+    local key = ssh2.fetch_host_key(host, port, algo)
+    if key and not keys[key.fingerprint] then
+      keys[key.fingerprint] = key
+    end
+  end
+
+  return keys
 end
 
 --- gather host keys
@@ -283,8 +309,6 @@ local function portaction(host, port)
     sock:close()
   end
   local output_tab = {}
-  local keys = {}
-  local key
   local format = nmap.registry.args.ssh_hostkey or "md5"
   local format_bits = {
     md5 = 1,
@@ -300,32 +324,12 @@ local function portaction(host, port)
     format_mask = format_mask | (format_bits[word] or 0)
   end
 
-  key = ssh1.fetch_host_key( host, port )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ssh-dss" )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ssh-rsa" )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ecdsa-sha2-nistp256" )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ecdsa-sha2-nistp384" )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ecdsa-sha2-nistp521" )
-  if key then table.insert( keys, key ) end
-
-  key = ssh2.fetch_host_key( host, port, "ssh-ed25519" )
-  if key then table.insert( keys, key ) end
-
+  local keys = fetch_host_keys(host, port)
   if #keys == 0 then
     return nil
   end
 
-  for _, key in ipairs( keys ) do
+  for _, key in pairs( keys ) do
     add_key_to_registry( host, key )
     local output = {}
     local out = {
@@ -350,7 +354,7 @@ local function portaction(host, port)
       table.insert( output, key.full_key )
     end
     setmetatable(out, {
-        __tostring = function(self)
+        __tostring = function(_self)
           return table.concat(output, "\n")
         end
       })
@@ -362,7 +366,7 @@ local function portaction(host, port)
   if known_hosts then
     known_hosts = ssh1.parse_known_hosts_file(known_hosts)
     output_tab["Key comparison with known_hosts file"] = check_keys(
-      host, keys, known_hosts)
+      host, port, keys, known_hosts)
   end
 
   return output_tab
@@ -376,7 +380,7 @@ local function postaction()
   local revmap = {}
 
   -- create a reverse mapping key_fingerprint -> host(s)
-  for ip, keys in pairs(nmap.registry.sshhostkey) do
+  for ip, keys in pairs(nmap.registry.sshhostkey or {}) do
     for _, key in ipairs(keys) do
       local fp = ssh1.fingerprint_hex(key.fingerprint, key.algorithm, key.bits)
       if not hostkeys[fp] then
@@ -396,14 +400,10 @@ local function postaction()
 
   -- look for hosts using the same hostkey
   for key, hosts in pairs(hostkeys) do
-    if #hostkeys[key] > 1 then
-      table.sort(hostkeys[key], function(a, b) return ipOps.compare_ip(a, "lt", b) end)
-      local str = {'Key ' .. key .. ' used by:'}
-      local tab = {key=revmap[key], hosts={}}
-      for _, host in ipairs(hostkeys[key]) do
-        str[#str+1] = host
-        table.insert(tab.hosts, host)
-      end
+    if #hosts > 1 then
+      table.sort(hosts, function(a, b) return ipOps.compare_ip(a, "lt", b) end)
+      local str = table.pack('Key ' .. key .. ' used by:', table.unpack(hosts))
+      local tab = {key=revmap[key], hosts=tableaux.tcopy(hosts)}
       table.insert(output, table.concat(str, "\n  "))
       table.insert(output_tab, tab)
     end

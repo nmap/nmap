@@ -27,16 +27,15 @@ _ENV = stdnse.module("ssh1", stdnse.seeall)
 --  the written on the SSH packet.
 --
 --  @param buffer The receive buffer
---  @return packet_length, packet_length or nil
+--  @return couple packet_length, packet_length or nil
 --  the return is similar to the lua function string:find()
-check_packet_length = function( buffer )
+local check_packet_length = function( buffer )
   if #buffer < 4 then return nil end
   local payload_length = string.unpack( ">I4", buffer )
   local padding = 8 - payload_length % 8
-  assert(payload_length)
-  local total = 4+payload_length+padding;
+  local total = 4 + payload_length + padding
   if total > #buffer then return nil end
-  return total, total;
+  return total, total
 end
 
 --- Receives a complete SSH packet, even if fragmented
