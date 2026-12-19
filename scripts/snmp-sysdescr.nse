@@ -62,7 +62,14 @@ action = function(host, port)
     return
   end
 
-  result = result .. "\n" .. string.format("  System uptime: %s (%s timeticks)", datetime.format_time(uptime, 100), tostring(uptime))
+  -- Some agents (often printers) return sysUpTime.0 as a string instead of a
+  -- TimeTicks integer. Interpret numeric strings as numbers, and skip the
+  -- uptime line for other non-numeric values so that they cannot abort the
+  -- script before the system description is returned.
+  local uptime_ticks = tonumber(uptime)
+  if uptime_ticks then
+    result = result .. "\n" .. string.format("  System uptime: %s (%s timeticks)", datetime.format_time(uptime_ticks, 100), tostring(uptime))
+  end
 
   return result
 end
