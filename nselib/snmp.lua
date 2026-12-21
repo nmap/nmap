@@ -390,39 +390,37 @@ end
 -- @param resp SNMP Response (will be decoded if necessary).
 -- @return Table with all decoded responses and their OIDs.
 function fetchResponseValues(resp)
-  if (type(resp) == "string") then
+  if type(resp) == "string" then
     resp = decode(resp)
   end
 
-  if (type(resp) ~= "table") then
+  if type(resp) ~= "table" then
     return {}
   end
 
   local varBind
-  if (resp._snmp and resp._snmp == '\xa2') then
+  if resp._snmp == '\xa2' then
     varBind = resp[4]
-  elseif (resp[3] and resp[3]._snmp and resp[3]._snmp == '\xa2') then
+  elseif resp[3] and resp[3]._snmp == '\xa2' then
     varBind = resp[3][4]
   end
 
-  if (varBind and type(varBind) == "table") then
+  if type(varBind) == "table" then
     local result = {}
-    for k, v in ipairs(varBind) do
-      local val = v[2]
-      if (type(v[2]) == "table") then
-        if (v[2]._snmp == '\x40') then
-          val = v[2][1] .. '.' .. v[2][2] .. '.' .. v[2][3] .. '.' .. v[2][4]
-        elseif (v[2]._snmp == '\x41') then
-          val = v[2][1]
-        elseif (v[2]._snmp == '\x42') then
-          val = v[2][1]
-        elseif (v[2]._snmp == '\x43') then
-          val = v[2][1]
-        elseif (v[2]._snmp == '\x44') then
-          val = v[2][1]
+    for _, v in ipairs(varBind) do
+      local oid, val = v[1], v[2]
+      if type(val) == "table" then
+        local vtype = val._snmp
+        if vtype == '\x40' then
+          val = table.concat(val, ".", 1, 4)
+        elseif vtype == '\x41'      -- Counter32
+            or vtype == '\x42'      -- Gauge32 / Unsigned32
+            or vtype == '\x43'      -- TimeTicks
+            or vtype == '\x44' then -- Opaque
+          val = val[1]
         end
       end
-      table.insert(result, {val, oid2str(v[1]), v[1]})
+      table.insert(result, {val, oid2str(oid), oid})
     end
     return result
   end
