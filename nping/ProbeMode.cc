@@ -176,12 +176,16 @@ int ProbeMode::start(){
   * to ping a 100 million hosts with an inter-probe delay of 1ms, you should be
   * fine. For more info, write to luis.mgarc@gmail.com or post a message to the
   * nmap-dev mailing list. */
+  u8 *pktcopies[MX_PKT];           /**< Per-slot copy of each raw packet, so a
+  * probe whose timer fires after pkt has been refilled still sends its own
+  * packet and not the next target's. */
 
 
   /* Some safe zero initializations */
   memset(pkt, 0, MAX_IP_PACKET_LEN);
   memset(&pcap_nsi, 0, sizeof(pcap_nsi));
   memset(pkts2send, 0, MX_PKT * sizeof(sendpkt_t));
+  memset(pktcopies, 0, sizeof(pktcopies));
 
   /* Get array of target ports */
   targetPorts = o.getTargetPorts( &numTargetPorts );
@@ -371,7 +375,9 @@ int ProbeMode::start(){
                         /* Store relevant info so we can pass it to the handler */
                         pc=(pc+1)%MX_PKT;
                         pkts2send[pc].type = (o.getMode()==TCP) ? PKT_TYPE_TCP_RAW : PKT_TYPE_UDP_RAW;
-                        pkts2send[pc].pkt = pkt;
+                        pktcopies[pc] = (u8 *)safe_realloc(pktcopies[pc], pktLen);
+                        memcpy(pktcopies[pc], pkt, pktLen);
+                        pkts2send[pc].pkt = pktcopies[pc];
                         pkts2send[pc].target=target;
                         pkts2send[pc].pktLen = pktLen;
                         pkts2send[pc].rawfd = rawipsd;
@@ -422,7 +428,9 @@ int ProbeMode::start(){
                     /* Store relevant info so we can pass it to the handler */
                     pc=(pc+1)%MX_PKT;
                     pkts2send[pc].type =  (o.getMode()==ICMP) ? PKT_TYPE_ICMP_RAW : PKT_TYPE_ARP_RAW;
-                    pkts2send[pc].pkt = pkt;
+                    pktcopies[pc] = (u8 *)safe_realloc(pktcopies[pc], pktLen);
+                    memcpy(pktcopies[pc], pkt, pktLen);
+                    pkts2send[pc].pkt = pktcopies[pc];
                     pkts2send[pc].pktLen = pktLen;
                     pkts2send[pc].target=target;
                     pkts2send[pc].rawfd = rawipsd;
@@ -465,6 +473,8 @@ int ProbeMode::start(){
    /* Close opened descriptors */
    if(rawipsd>=0)
      close(rawipsd);
+   for (int i = 0; i < MX_PKT; i++)
+     free(pktcopies[i]);
   break; /* case TCP || case UDP || case ICMP || case ARP */
 
   default:
