@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "nmap.h"
+#include "output.h"
 #include "nmap_error.h"
 #include "NmapOps.h"
 #include "FingerPrintResults.h"
@@ -618,7 +619,11 @@ static int l_log_write (lua_State *L)
   static const char * const ops[] = {"stdout", "stderr", NULL};
   static const int logs[] = {LOG_STDOUT, LOG_STDERR};
   int log = logs[luaL_checkoption(L, 1, NULL, ops)];
-  log_write(log, "%s: %s\n", SCRIPT_ENGINE, luaL_checkstring(L, 2));
+  size_t len;
+  /* luaL_checkstring stops at the first NUL. Protocol data may contain one. */
+  const char *msg = luaL_checklstring(L, 2, &len);
+  std::string safe = escape_for_screen(std::string(msg, len));
+  log_write(log, "%s: %s\n", SCRIPT_ENGINE, safe.c_str());
   log_flush(log);
   return 0;
 }
