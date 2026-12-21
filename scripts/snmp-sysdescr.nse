@@ -57,7 +57,9 @@ action = function(host, port)
     return result
   end
 
-  local uptime = response and response[1] and response[1][1]
+  -- explicit conversion to number to guard against targets
+  -- that do not return sysUpTime as an integer-like type
+  local uptime = tonumber(response and response[1] and response[1][1])
   if not uptime then
     return
   end
