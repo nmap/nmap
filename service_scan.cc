@@ -632,6 +632,8 @@ static int getsubstcommandargs(struct substargs *args, char *args_start,
       if (*args_start == ',') args_start++;
     } else {
       // Must be an integer argument
+      if (args->num_args == SUBSTARGS_MAX_ARGS)
+        return -1;
       args->int_args[args->num_args] = (int) strtol(args_start, &p, 0);
       if (p <= args_start) return -1;
       args_start = p;
