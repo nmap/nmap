@@ -69,10 +69,8 @@ end
 -- @param val Value to be encoded.
 -- @return Encoded value.
 function encode(val)
-  local vtype = type(val)
   local encoder = asn1.ASN1Encoder:new()
   encoder:registerTagEncoders( tagEncoder )
-
 
   local encVal = encoder:encode(val)
 
@@ -93,7 +91,7 @@ local tagDecoder = {}
 -- Response-PDU
 -- TOOD: Figure out how to remove these dependencies
 tagDecoder["\xa2"] = function( self, encStr, elen, pos )
-   local seq = {}
+   local seq
 
    seq, pos = self:decodeSeq(encStr, elen, pos)
    seq._snmp = "\xa2"
