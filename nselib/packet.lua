@@ -862,15 +862,8 @@ end
 
 --- Parse options for TCP header.
 function Packet:tcp_parse_options()
-  local eoo = false
   for _,opt in ipairs(self.tcp_options) do
-    if eoo then
-      self.tcp_opt_after_eol = true
-    end
-
-    if opt.type == 0 then -- end of options
-      eoo = true
-    elseif opt.type == 2 then    -- MSS
+    if opt.type == 2 then    -- MSS
       self.tcp_opt_mss = u16(opt.data, 0)
       self.tcp_opt_mtu = self.tcp_opt_mss + 40
     elseif opt.type == 3 then     -- widow scaling
