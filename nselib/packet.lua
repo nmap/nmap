@@ -684,6 +684,8 @@ end
 -- etc.).
 -- @param ipoptions IP options.
 function Packet:ip_set_options(ipoptions)
+  -- Options bytes must be aligned at 32-bit word boundary
+  ipoptions = ipoptions .. ("\0"):rep(-#ipoptions % 4)
   -- packet = <ip header> + ipoptions + <payload>
   local buf = self.buf:sub(0+1,self.ip_offset + 20) .. ipoptions .. self.buf:sub(self.ip_data_offset+1)
   self.buf = buf
