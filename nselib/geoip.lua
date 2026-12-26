@@ -106,16 +106,19 @@ Location = {
   __pairs = function(self)
     local function iterator ()
       for i, key in ipairs(field_order) do
-        coroutine.yield(key, self[key])
+        if self[key] ~= nil then
+          coroutine.yield(key, self[key])
+        end
       end
     end
     return coroutine.wrap(iterator)
   end,
 
   __tostring = function(self)
-    local out = {
-      ("coordinates: %s, %s"):format(self.latitude, self.longitude)
-    }
+    local out = {}
+    if self.latitude and self.longitude then
+      out[#out+1] = ("coordinates: %s, %s"):format(self.latitude, self.longitude)
+    end
     -- if any of these are nil, it doesn't increase #place
     local place = {self.city}
     place[#place+1] = self.region
