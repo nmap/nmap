@@ -132,6 +132,7 @@ class NdiffCommand(subprocess.Popen):
                 self,
                 command_list,
                 universal_newlines=True, encoding="utf-8",
+                errors="backslashreplace",
                 stdout=self.stdout_file,
                 stderr=subprocess.PIPE,
                 env=env,
