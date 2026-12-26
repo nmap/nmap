@@ -815,11 +815,7 @@ function Packet:tcp_parse(force_continue)
   self.tcp_sport = self:u16(self.tcp_offset + 0)
   self.tcp_dport = self:u16(self.tcp_offset + 2)
   if #self.buf < self.tcp_offset + 20 then
-    if force_continue then
-      return true
-    else
-      return false
-    end
+    return force_continue
   end
   self.tcp_seq = self:u32(self.tcp_offset + 4)
   self.tcp_ack = self:u32(self.tcp_offset + 8)
