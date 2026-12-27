@@ -448,6 +448,7 @@ uninstall-nping:
 
 check-nse:
 	./nmap -d --datadir . --script=unittest --script-args=unittest.run --release-mem
+	sh tests/nse_log_escape_test.sh
 
 check-ncat:
 	@cd $(NCATDIR) && $(MAKE) check

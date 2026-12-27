@@ -68,6 +68,41 @@ _ENV.getid = function () return end
 _ENV.getinfo = function () return end
 _ENV.gethostport = function () return end
 
+
+--- Escape a string the same way normal script results are escaped for the
+-- screen (<code>escape_for_screen</code> in output.cc).
+--
+-- Keeps tab, newline, and printable ASCII (0x20-0x7e). Every other byte,
+-- including carriage return, ESC, DEL, and NUL, becomes <code>\xHH</code>
+-- with uppercase hex. Bytes are walked by index, so an embedded NUL is
+-- escaped instead of ending the string. The result is only tab, newline,
+-- and printable ASCII, so applying the function twice changes nothing.
+--
+-- <code>verbose</code>, <code>debug</code>, and the older <code>print_*</code>
+-- wrappers escape the formatted line before <code>nmap.log_write</code>.
+-- The C++ logger applies the same function to every <code>nmap.log_write</code>
+-- and internal NSE log string, which covers callers that do not use these
+-- wrappers. A direct <code>nmap.log_write</code> of untrusted protocol data
+-- is still safe, and escaping here first does not double-encode it.
+-- @param s The string to escape.
+-- @return The escaped string, or <code>s</code> unchanged if it is not a string.
+function escape_for_screen(s)
+  if type(s) ~= "string" then
+    return s
+  end
+  local parts = {}
+  for i = 1, #s do
+    local b = byte(s, i)
+    -- Match output.cc: tab and newline stay, CR does not.
+    if b == 9 or b == 10 or (b >= 0x20 and b <= 0x7e) then
+      insert(parts, char(b))
+    else
+      insert(parts, format("\\x%02X", b))
+    end
+  end
+  return concat(parts)
+end
+
 local function debug (level, ...)
   if type(level) ~= "number" then
     return debug(1, level, ...)
@@ -78,9 +113,9 @@ local function debug (level, ...)
     local prefix = ( (current >= 2 and getinfo or getid)() or "")
     .. (host and " "..host.ip .. (port and ":"..port.number or "") or "")
     if prefix ~= "" then
-      nmap.log_write("stdout", "[" .. prefix .. "] " .. format(...))
+      nmap.log_write("stdout", escape_for_screen("[" .. prefix .. "] " .. format(...)))
     else
-      nmap.log_write("stdout", format(...))
+      nmap.log_write("stdout", escape_for_screen(format(...)))
     end
   end
 end
@@ -119,9 +154,9 @@ function debug5 (...) return debug(5, ...) end
 print_debug = function(level, fmt, ...)
   local l, d = tonumber(level), nmap.debugging();
   if l and l <= d then
-    nmap.log_write("stdout", format(fmt, ...));
+    nmap.log_write("stdout", escape_for_screen(format(fmt, ...)));
   elseif not l and 1 <= d then
-    nmap.log_write("stdout", format(level, fmt, ...));
+    nmap.log_write("stdout", escape_for_screen(format(level, fmt, ...)));
   end
 end
 
@@ -140,9 +175,9 @@ local function verbose (level, ...)
       prefix = getid() or ""
     end
     if prefix ~= "" then
-      nmap.log_write("stdout", "[" .. prefix .. "] " .. format(...))
+      nmap.log_write("stdout", escape_for_screen("[" .. prefix .. "] " .. format(...)))
     else
-      nmap.log_write("stdout", format(...))
+      nmap.log_write("stdout", escape_for_screen(format(...)))
     end
   end
 end
@@ -180,9 +215,9 @@ function verbose5 (...) return verbose(5, ...) end
 print_verbose = function(level, fmt, ...)
   local l, d = tonumber(level), nmap.verbosity();
   if l and l <= d then
-    nmap.log_write("stdout", format(fmt, ...));
+    nmap.log_write("stdout", escape_for_screen(format(fmt, ...)));
   elseif not l and 1 <= d then
-    nmap.log_write("stdout", format(level, fmt, ...));
+    nmap.log_write("stdout", escape_for_screen(format(level, fmt, ...)));
   end
 end
 
@@ -1095,6 +1130,149 @@ function get_timeout(host, max_timeout, min_timeout)
     return max_timeout
   end
   return t
+end
+
+-- unittest.lua requires stdnse while it is loading, so this must not require
+-- unittest until a test run actually calls it.
+function test_suite()
+  local unittest = require "unittest"
+  local suite = unittest.TestSuite:new()
+
+  local function spec(s)
+    local parts = {}
+    for i = 1, #s do
+      local b = byte(s, i)
+      if b == 9 or b == 10 or (b >= 32 and b <= 126) then
+        insert(parts, char(b))
+      else
+        insert(parts, format("\\x%02X", b))
+      end
+    end
+    return concat(parts)
+  end
+
+  local cases = {
+    {"", ""},
+    {"ABC xyz", "ABC xyz"},
+    {"a\tb\nc", "a\tb\nc"},
+    {" ", " "},
+    {"~", "~"},
+    {"\31", "\\x1F"},
+    {"\r", "\\x0D"},
+    {"\27", "\\x1B"},
+    {"\27[2J", "\\x1B[2J"},
+    {"\127", "\\x7F"},
+    {"\128", "\\x80"},
+    {"\255", "\\xFF"},
+    {"ab\0cd", "ab\\x00cd"},
+    -- ftp-bounce -v shape from the reported PORT reply, plus a NUL so a
+    -- C string truncate would drop the tail.
+    {"500 lab \27[2J marker\0tail\r", "500 lab \\x1B[2J marker\\x00tail\\x0D"},
+  }
+  for _, case in ipairs(cases) do
+    suite:add_test(unittest.equal(escape_for_screen(case[1]), case[2]),
+      "escape " .. spec(case[1]))
+  end
+
+  local all = {}
+  for b = 0, 255 do
+    insert(all, char(b))
+  end
+  all = concat(all)
+  suite:add_test(unittest.equal(escape_for_screen(all), spec(all)),
+    "escape every byte")
+  suite:add_test(unittest.equal(escape_for_screen(escape_for_screen(all)),
+    escape_for_screen(all)), "escape is idempotent")
+  suite:add_test(unittest.equal(escape_for_screen(nil), nil), "nil stays nil")
+  suite:add_test(unittest.equal(escape_for_screen(5), 5), "number stays number")
+  suite:add_test(unittest.equal(escape_for_screen(true), true), "boolean stays boolean")
+  local same = {}
+  suite:add_test(function()
+    return escape_for_screen(same) == same
+  end, "non-string table is returned unchanged")
+
+  local payload = "lab \27[2J marker\0tail\r"
+  local need = "PORT response: 500 lab \\x1B[2J marker\\x00tail\\x0D"
+
+  local function logged(fn)
+    local saved_write = nmap.log_write
+    local saved_verb = nmap.verbosity
+    local saved_dbg = nmap.debugging
+    local lines = {}
+    nmap.log_write = function(where, msg)
+      insert(lines, {where, msg})
+    end
+    nmap.verbosity = function() return 1 end
+    nmap.debugging = function() return 1 end
+    local ok, err = pcall(fn)
+    nmap.log_write = saved_write
+    nmap.verbosity = saved_verb
+    nmap.debugging = saved_dbg
+    return ok, err, lines
+  end
+
+  local function assert_escaped(lines, text)
+    if #lines == 0 then
+      return false, "logger was not called"
+    end
+    for _, line in ipairs(lines) do
+      local where, msg = line[1], line[2]
+      if where ~= "stdout" then
+        return false, "expected stdout, got " .. tostring(where)
+      end
+      if type(msg) ~= "string" then
+        return false, "log message is not a string"
+      end
+      if find(msg, "\27", 1, true) or find(msg, "\r", 1, true) or find(msg, "\0", 1, true) then
+        return false, "raw control byte reached nmap.log_write"
+      end
+      if not find(msg, text, 1, true) then
+        return false, "missing escaped text"
+      end
+    end
+    return true
+  end
+
+  local function add_log_test(name, fn, text)
+    suite:add_test(function()
+      local ok, err, lines = logged(fn)
+      if not ok then
+        return false, err
+      end
+      return assert_escaped(lines, text)
+    end, name)
+  end
+
+  add_log_test("verbose escapes protocol data", function()
+    verbose(1, "PORT response: %d %s", 500, payload)
+  end, need)
+  add_log_test("debug escapes protocol data", function()
+    debug(1, "PORT response: %d %s", 500, payload)
+  end, need)
+  add_log_test("print_verbose escapes protocol data", function()
+    print_verbose(1, "PORT response: %d %s", 500, payload)
+  end, need)
+  add_log_test("print_debug escapes protocol data", function()
+    print_debug(1, "PORT response: %d %s", 500, payload)
+  end, need)
+
+  suite:add_test(function()
+    local ok, err, lines = logged(function()
+      verbose(2, "hidden %s", payload)
+      debug(2, "hidden %s", payload)
+      print_verbose(2, "hidden %s", payload)
+      print_debug(2, "hidden %s", payload)
+    end)
+    if not ok then
+      return false, err
+    end
+    if #lines ~= 0 then
+      return false, "message above the current level was logged"
+    end
+    return true
+  end, "higher verbosity and debug levels stay quiet")
+
+  return suite()
 end
 
 return _ENV;
