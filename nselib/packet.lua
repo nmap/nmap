@@ -863,14 +863,26 @@ end
 --- Parse options for TCP header.
 function Packet:tcp_parse_options()
   for _,opt in ipairs(self.tcp_options) do
-    if opt.type == 2 then    -- MSS
-      self.tcp_opt_mss = u16(opt.data, 0)
-      self.tcp_opt_mtu = self.tcp_opt_mss + 40
-    elseif opt.type == 3 then     -- widow scaling
-      self.tcp_opt_ws  = u8(opt.data, 0)
+    if opt.type == 2 then         -- MSS
+      if opt.data and #opt.data >= 2 then
+        self.tcp_opt_mss = u16(opt.data, 0)
+        self.tcp_opt_mtu = self.tcp_opt_mss + 40
+      else
+        stdnse.debug2("Truncated TCP MSS option")
+      end
+    elseif opt.type == 3 then     -- window scaling
+      if opt.data and #opt.data >= 1 then
+        self.tcp_opt_ws  = u8(opt.data, 0)
+      else
+        stdnse.debug2("Truncated TCP Window Scaling option")
+      end
     elseif opt.type == 8 then     -- timestamp
-      self.tcp_opt_t1 = u32(opt.data, 0)
-      self.tcp_opt_t2 = u32(opt.data, 4)
+      if opt.data and #opt.data >= 8 then
+        self.tcp_opt_t1 = u32(opt.data, 0)
+        self.tcp_opt_t2 = u32(opt.data, 4)
+      else
+        stdnse.debug2("Truncated TCP Timestamp option")
+      end
     end
   end
 end
