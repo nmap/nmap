@@ -37,6 +37,8 @@ concurrency:
 env:
   MAKEFLAGS: -j3
 
+permissions:
+  contents: read
 jobs:
   build:
     strategy:
@@ -91,6 +93,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+        with:
+          persist-credentials: false
       - name: Set up QEMU for ARM64
         if: matrix.arch == 'arm64'
         uses: docker/setup-qemu-action@v4
