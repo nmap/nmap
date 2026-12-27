@@ -1,4 +1,5 @@
 local afp = require "afp"
+local creds = require "creds"
 local nmap = require "nmap"
 local shortport = require "shortport"
 local stdnse = require "stdnse"
@@ -112,13 +113,26 @@ action = function(host, port)
 
   local afpHelper = afp.Helper:new()
   local args = nmap.registry.args
-  local users = nmap.registry.afp or { ['nil'] = 'nil' }
+  local users = {}
   local maxfiles = ls.config("maxfiles")
   local output = ls.new_listing()
 
   if ( args['afp.username'] ) then
-    users = {}
     users[args['afp.username']] = args['afp.password']
+  else
+    -- registry from afp-brute (backward compatibility)
+    for u, p in pairs(nmap.registry.afp or {}) do
+      users[u] = p
+    end
+    -- creds library
+    local c = creds.Credentials:new(creds.ALL_DATA, host, port)
+    for cred in c:getCredentials(creds.State.VALID + creds.State.PARAM) do
+      users[cred.user] = cred.pass
+    end
+    -- No User Authentication
+    if next(users) == nil then
+      users = { ['nil'] = 'nil' }
+    end
   end
 
   for username, password in pairs(users) do

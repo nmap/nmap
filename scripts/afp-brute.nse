@@ -1,4 +1,5 @@
 local afp = require "afp"
+local creds = require "creds"
 local nmap = require "nmap"
 local shortport = require "shortport"
 local stdnse = require "stdnse"
@@ -93,6 +94,9 @@ action = function( host, port )
             nmap.registry.afp = {}
           end
           nmap.registry.afp[username]=password
+          -- Also store via the creds library so other scripts can find them
+          local c = creds.Credentials:new(SCRIPT_NAME, host, port)
+          c:add(username, password, creds.State.VALID)
           found_users[username] = true
 
           table.insert( valid_accounts, string.format("%s:%s => Valid credentials", username, password:len()>0 and password or "<empty>" ) )
