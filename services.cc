@@ -171,11 +171,11 @@ static int nmap_services_init() {
         if (ratio_n < 0 || ratio_d < 0)
           fatal("%s:%d contains an invalid negative value", filename, lineno);
 
-        if (ratio_n > ratio_d)
-          fatal("%s:%d has a ratio %g. All ratios must be < 1", filename, lineno, (double)ratio_n/ratio_d);
-
         if (ratio_d == 0)
           fatal("%s:%d has a ratio denominator of 0 causing a division by 0 error", filename, lineno);
+
+        if (ratio_n > ratio_d)
+          fatal("%s:%d has a ratio %g. All ratios must be < 1", filename, lineno, (double)ratio_n/ratio_d);
 
         ratio = (double)ratio_n / ratio_d;
         ratio_format = 1;
@@ -191,8 +191,8 @@ static int nmap_services_init() {
     }
 
     // lowercase in-place
-    *(u32 *)proto = (*(u32 *)proto) | 0x20202020;
-    if (proto[3] == 0x20) proto[3] = '\0';
+    for (char *c = proto; *c; ++c)
+      *c = tolower((unsigned char) *c);
     const struct nprotoent *npe = nmap_getprotbyname(proto);
     int *port_count = NULL;
     switch (npe ? npe->p_proto : -1) {
@@ -351,7 +351,6 @@ public:
   typedef T& reference;
 
   C_array_iterator(T *_ptr=NULL) : ptr(_ptr) {}
-  C_array_iterator(const C_array_iterator &other) : ptr(other.ptr) {}
   C_array_iterator& operator=(T *_ptr) {ptr = _ptr; return *this;}
   C_array_iterator& operator++() {ptr++; return *this;}
   C_array_iterator operator++(int) {C_array_iterator retval = *this; ++(*this); return retval;}
