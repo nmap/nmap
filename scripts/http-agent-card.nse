@@ -58,20 +58,49 @@ exchange in the output.
 -- |   Signed: Yes (1 JWS signature)
 -- |   Skills:
 -- |     AI Workflow Planning (workflow-planning): Use AI to plan and execute workflows [planning, orchestration]
--- |   Endpoint Probe: Active (A2A Message, HTTP 200 at /a2a)
+-- |   Endpoint Probe: Active (HTTP 200, A2A Message at /a2a)
 -- |   Endpoint Checks:
--- |     POST / -> HTTP 404 (JSONRPC tasks/get)
--- |     POST /a2a -> HTTP 422 (JSONRPC tasks/get)
--- |     POST /a2a -> HTTP 200 (A2A Message) [state=completed]
+-- |     POST /     HTTP 404  JSONRPC tasks/get
+-- |     POST /a2a  HTTP 422  JSONRPC tasks/get
+-- |     POST /a2a  HTTP 200  A2A Message        [state=completed]
 -- |   Probe Exchange:
--- |     Endpoint: POST /a2a (A2A Message)
--- |     Request Body: {"id":"nmap-probe-1","message":{"role":"user","parts":[{"type":"text","text":"ping"}]}}
--- |     Response Status: HTTP 200
--- |     Response ID: nmap-probe-1
--- |     Response State: completed
--- |     Response Role: agent
--- |     Response Text: Agent is ready and accepting requests.
--- |_    Response Body: {"id":"nmap-probe-1","state":"completed","result":{"role":"agent","parts":[{"type":"text","text":"Agent is ready and accepting requests."}]}}
+-- |     Request:
+-- |       Target: POST /a2a
+-- |       Format: A2A Message
+-- |       Body:
+-- |         {
+-- |           "id": "nmap-probe-1",
+-- |           "message": {
+-- |             "role": "user",
+-- |             "parts": [
+-- |               {
+-- |                 "type": "text",
+-- |                 "text": "ping"
+-- |               }
+-- |             ]
+-- |           }
+-- |         }
+-- |     Response:
+-- |       Status: HTTP 200
+-- |       Content-Type: application/json
+-- |       ID: nmap-probe-1
+-- |       State: completed
+-- |       Role: agent
+-- |       Text: Agent is ready and accepting requests.
+-- |       Body:
+-- |         {
+-- |           "id": "nmap-probe-1",
+-- |           "state": "completed",
+-- |           "result": {
+-- |             "role": "agent",
+-- |             "parts": [
+-- |               {
+-- |                 "type": "text",
+-- |                 "text": "Agent is ready and accepting requests."
+-- |               }
+-- |             ]
+-- |           }
+-- |_        }
 --
 -- @xmloutput
 -- <elem key="Name">A2A Orchestrator</elem>
@@ -92,21 +121,27 @@ exchange in the output.
 -- <table key="Skills">
 -- <elem>AI Workflow Planning (workflow-planning): Use AI to plan and execute workflows [planning, orchestration]</elem>
 -- </table>
--- <elem key="Endpoint Probe">Active (A2A Message, HTTP 200 at /a2a)</elem>
+-- <elem key="Endpoint Probe">Active (HTTP 200, A2A Message at /a2a)</elem>
 -- <table key="Endpoint Checks">
 -- <elem>POST / -&gt; HTTP 404 (JSONRPC tasks/get)</elem>
 -- <elem>POST /a2a -&gt; HTTP 422 (JSONRPC tasks/get)</elem>
 -- <elem>POST /a2a -&gt; HTTP 200 (A2A Message) [state=completed]</elem>
 -- </table>
 -- <table key="Probe Exchange">
--- <elem key="Endpoint">POST /a2a (A2A Message)</elem>
--- <elem key="Request Body">{"id":"nmap-probe-1","message":{"role":"user","parts":[{"type":"text","text":"ping"}]}}</elem>
--- <elem key="Response Status">HTTP 200</elem>
--- <elem key="Response ID">nmap-probe-1</elem>
--- <elem key="Response State">completed</elem>
--- <elem key="Response Role">agent</elem>
--- <elem key="Response Text">Agent is ready and accepting requests.</elem>
--- <elem key="Response Body">{"id":"nmap-probe-1","state":"completed","result":{"role":"agent","parts":[{"type":"text","text":"Agent is ready and accepting requests."}]}}</elem>
+-- <table key="Request">
+-- <elem key="Target">POST /a2a</elem>
+-- <elem key="Format">A2A Message</elem>
+-- <elem key="Body">{"id":"nmap-probe-1","message":{"role":"user","parts":[{"type":"text","text":"ping"}]}}</elem>
+-- </table>
+-- <table key="Response">
+-- <elem key="Status">HTTP 200</elem>
+-- <elem key="Content-Type">application/json</elem>
+-- <elem key="ID">nmap-probe-1</elem>
+-- <elem key="State">completed</elem>
+-- <elem key="Role">agent</elem>
+-- <elem key="Text">Agent is ready and accepting requests.</elem>
+-- <elem key="Body">{"id":"nmap-probe-1","state":"completed","result":{"role":"agent","parts":[{"type":"text","text":"Agent is ready and accepting requests."}]}}</elem>
+-- </table>
 -- </table>
 --
 -- @args http-agent-card.path Custom path for the Agent Card JSON. When unset,
@@ -117,9 +152,11 @@ exchange in the output.
 --       enumerate the request/response exchange. Automatically enabled when
 --       <code>endpoint</code> or <code>message</code> is set. Default:
 --       <code>false</code>.
--- @args http-agent-card.endpoint Custom endpoint path to probe (for example,
---       <code>/a2a</code>). When unset, probes the advertised interface path
---       followed by common A2A endpoint paths.
+-- @args http-agent-card.endpoint Custom endpoint path or comma-separated list /
+--       table of paths to probe (for example, <code>/a2a</code> or
+--       <code>{/a2a/workflow,/a2a}</code>). When unset, probes the advertised
+--       interface path followed by common A2A endpoint paths (always checking
+--       both <code>/a2a</code> and <code>/a2a/workflow</code>).
 -- @args http-agent-card.message Custom text prompt to send when probing direct
 --       A2A message endpoints. Supplying a custom prompt may trigger agent
 --       actions or side effects on the target. Default: <code>ping</code>.
@@ -165,9 +202,35 @@ local COMMON_REST_ENDPOINTS = {
   "/message:send",
 }
 
+local CORE_A2A_PATHS = {
+  "/a2a",
+  "/a2a/workflow",
+}
+
 local DEFAULT_PROBE_ID = "nmap-probe-1"
 local DEFAULT_PROBE_MESSAGE = "ping"
 local MAX_BODY_LEN = 1024
+local MAX_PRETTY_LINES = 32
+local MAX_INLINE_ARRAY_LEN = 60
+
+local PREFERRED_JSON_KEY_ORDER = {
+  jsonrpc = 1,
+  id = 2,
+  method = 3,
+  params = 4,
+  state = 5,
+  status = 6,
+  result = 7,
+  error = 8,
+  code = 9,
+  message = 10,
+  role = 11,
+  parts = 12,
+  type = 13,
+  text = 14,
+  artifacts = 15,
+  data = 16,
+}
 
 local function is_present(val)
   return val ~= nil and val ~= json.NULL
@@ -554,12 +617,46 @@ local function is_generic_404(body_obj)
   return false
 end
 
-local function build_probe_paths(base_path, custom_endpoint, fallback_list, add_subpaths)
-  if non_empty_string(custom_endpoint) then
-    if custom_endpoint:sub(1, 1) ~= "/" then
-      return { "/" .. custom_endpoint }
+local function parse_endpoint_arg(arg)
+  local endpoints = {}
+  local seen = {}
+  local function add_one(raw)
+    if not non_empty_string(raw) then
+      return
     end
-    return { custom_endpoint }
+    local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if trimmed == "" then
+      return
+    end
+    if trimmed:sub(1, 1) ~= "/" then
+      trimmed = "/" .. trimmed
+    end
+    if not seen[trimmed] then
+      seen[trimmed] = true
+      table.insert(endpoints, trimmed)
+    end
+  end
+
+  if type(arg) == "table" then
+    for _, v in ipairs(arg) do
+      if type(v) == "string" then
+        for part in v:gmatch("[^,]+") do
+          add_one(part)
+        end
+      end
+    end
+  elseif type(arg) == "string" then
+    for part in arg:gmatch("[^,]+") do
+      add_one(part)
+    end
+  end
+
+  return endpoints
+end
+
+local function build_probe_paths(base_path, custom_endpoints, fallback_list, add_subpaths)
+  if type(custom_endpoints) == "table" and #custom_endpoints > 0 then
+    return custom_endpoints
   end
 
   local paths = {}
@@ -576,10 +673,18 @@ local function build_probe_paths(base_path, custom_endpoint, fallback_list, add_
   if add_subpaths ~= false then
     local clean_base = base_path:gsub("%?.*$", ""):gsub("/+$", "")
     if clean_base ~= "" then
-      add(clean_base .. "/a2a")
-      add(clean_base .. "/workflow")
-      add(clean_base .. "/rpc")
-      add(clean_base .. "/jsonrpc")
+      if not clean_base:match("/a2a$") then
+        add(clean_base .. "/a2a")
+      end
+      if not clean_base:match("/workflow$") then
+        add(clean_base .. "/workflow")
+      end
+      if not clean_base:match("/rpc$") then
+        add(clean_base .. "/rpc")
+      end
+      if not clean_base:match("/jsonrpc$") then
+        add(clean_base .. "/jsonrpc")
+      end
     end
   end
 
@@ -707,39 +812,339 @@ local function extract_a2a_message_info(body)
   }
 end
 
-local function build_exchange_table(http_method, path, format_label, req_body, status, resp_body, extra)
-  local exchange = stdnse.output_table()
-  exchange["Endpoint"] = string.format("%s %s (%s)", http_method, path, format_label)
-  if non_empty_string(req_body) then
-    exchange["Request Body"] = truncate_text(req_body, MAX_BODY_LEN)
+local function escape_json_string(str)
+  local escaped = str:gsub('[%z\1-\31"\\]', function(ch)
+    if ch == '"' then return '\\"'
+    elseif ch == '\\' then return '\\\\'
+    elseif ch == '\b' then return '\\b'
+    elseif ch == '\f' then return '\\f'
+    elseif ch == '\n' then return '\\n'
+    elseif ch == '\r' then return '\\r'
+    elseif ch == '\t' then return '\\t'
+    end
+    return string.format("\\u%04x", string.byte(ch))
+  end)
+  return '"' .. escaped .. '"'
+end
+
+local function sorted_json_keys(obj)
+  local keys = {}
+  for k in pairs(obj) do
+    table.insert(keys, k)
   end
+  table.sort(keys, function(a, b)
+    local pa = PREFERRED_JSON_KEY_ORDER[a]
+    local pb = PREFERRED_JSON_KEY_ORDER[b]
+    if pa and pb then
+      return pa < pb
+    elseif pa then
+      return true
+    elseif pb then
+      return false
+    end
+    return tostring(a) < tostring(b)
+  end)
+  return keys
+end
+
+local function format_json_scalar(val)
+  local jtype = json.typeof(val)
+  if jtype == "null" then
+    return "null"
+  elseif jtype == "boolean" or jtype == "number" then
+    return tostring(val)
+  elseif jtype == "string" then
+    return escape_json_string(val)
+  end
+  return escape_json_string(tostring(val))
+end
+
+local function try_inline_json_array(arr)
+  if #arr == 0 then
+    return "[]"
+  end
+  local parts = {}
+  local total = 2
+  for _, v in ipairs(arr) do
+    local vt = json.typeof(v)
+    if vt == "object" or vt == "array" then
+      return nil
+    end
+    local s = format_json_scalar(v)
+    total = total + #s + 2
+    if total > MAX_INLINE_ARRAY_LEN then
+      return nil
+    end
+    table.insert(parts, s)
+  end
+  return "[" .. table.concat(parts, ", ") .. "]"
+end
+
+local function format_json_lines(val, indent, lines, suffix, key_prefix)
+  indent = indent or ""
+  suffix = suffix or ""
+  local prefix = key_prefix and (indent .. key_prefix) or indent
+  local jtype = json.typeof(val)
+
+  if jtype == "array" then
+    local inline = try_inline_json_array(val)
+    if inline then
+      table.insert(lines, prefix .. inline .. suffix)
+      return
+    end
+    table.insert(lines, prefix .. "[")
+    local child_indent = indent .. "  "
+    for i, item in ipairs(val) do
+      local item_suffix = (i < #val) and "," or ""
+      format_json_lines(item, child_indent, lines, item_suffix)
+    end
+    table.insert(lines, indent .. "]" .. suffix)
+  elseif jtype == "object" then
+    local keys = sorted_json_keys(val)
+    if #keys == 0 then
+      table.insert(lines, prefix .. "{}" .. suffix)
+      return
+    end
+    table.insert(lines, prefix .. "{")
+    local child_indent = indent .. "  "
+    for i, k in ipairs(keys) do
+      local item_suffix = (i < #keys) and "," or ""
+      local kp = escape_json_string(tostring(k)) .. ": "
+      format_json_lines(val[k], child_indent, lines, item_suffix, kp)
+    end
+    table.insert(lines, indent .. "}" .. suffix)
+  else
+    table.insert(lines, prefix .. format_json_scalar(val) .. suffix)
+  end
+end
+
+local function format_body_for_display(raw_body)
+  if not non_empty_string(raw_body) or not raw_body:match("%S") then
+    return nil
+  end
+  local ok, parsed = json.parse(raw_body)
+  if ok and (is_object(parsed) or is_array(parsed)) then
+    local lines = {}
+    format_json_lines(parsed, "", lines, "")
+    if #lines > MAX_PRETTY_LINES then
+      local total = #lines
+      local capped = {}
+      for i = 1, MAX_PRETTY_LINES do
+        capped[i] = lines[i]
+      end
+      table.insert(capped, string.format("... (truncated, %d total lines)", total))
+      return capped
+    end
+    return lines
+  end
+  return split_lines(raw_body, MAX_BODY_LEN)
+end
+
+local function record_check(checks, http_method, path, status, format_label, note)
+  table.insert(checks, {
+    method = http_method,
+    path = path,
+    status = status,
+    format = format_label,
+    note = note,
+  })
+end
+
+local function format_checks_xml(checks)
+  local out = {}
+  for _, c in ipairs(checks) do
+    local status_str = c.status and string.format("HTTP %d", c.status) or "No response"
+    local line = string.format("%s %s -> %s (%s)", c.method, c.path, status_str, c.format)
+    if non_empty_string(c.note) then
+      line = line .. " [" .. c.note .. "]"
+    end
+    table.insert(out, line)
+  end
+  return out
+end
+
+local function format_checks_aligned(checks)
+  local max_target = 0
+  local max_status = 0
+  local max_format = 0
+  local rows = {}
+
+  for _, c in ipairs(checks) do
+    local target = c.method .. " " .. c.path
+    local status_str = c.status and string.format("HTTP %d", c.status) or "No response"
+    if #target > max_target then max_target = #target end
+    if #status_str > max_status then max_status = #status_str end
+    if #c.format > max_format then max_format = #c.format end
+    table.insert(rows, {
+      target = target,
+      status = status_str,
+      format = c.format,
+      note = c.note,
+    })
+  end
+
+  local out = {}
+  for _, r in ipairs(rows) do
+    if non_empty_string(r.note) then
+      table.insert(out, string.format(
+        "%-" .. max_target .. "s  %-" .. max_status .. "s  %-" .. max_format .. "s  [%s]",
+        r.target, r.status, r.format, r.note
+      ))
+    else
+      table.insert(out, string.format(
+        "%-" .. max_target .. "s  %-" .. max_status .. "s  %s",
+        r.target, r.status, r.format
+      ))
+    end
+  end
+  return out
+end
+
+local function clean_header_value(headers, key)
+  if type(headers) ~= "table" then
+    return nil
+  end
+  local val = headers[key]
+  if not non_empty_string(val) then
+    return nil
+  end
+  local trimmed = val:gsub("^%s+", ""):gsub("%s+$", "")
+  return non_empty_string(trimmed) and trimmed or nil
+end
+
+local function build_exchange_table(http_method, path, format_label, req_body, res, extra)
+  local status = res and res.status or nil
+  local headers = res and res.header or nil
+  local raw_resp_body = res and res.body or nil
+  local has_req_body = non_empty_string(req_body) and req_body:match("%S") ~= nil
+  local has_resp_body = non_empty_string(raw_resp_body) and raw_resp_body:match("%S") ~= nil
+
+  local req = stdnse.output_table()
+  req["Target"] = string.format("%s %s", http_method, path)
+  req["Format"] = format_label
+  if has_req_body then
+    req["Body"] = truncate_text(req_body, MAX_BODY_LEN)
+  end
+
+  local resp = stdnse.output_table()
   if status then
-    exchange["Response Status"] = string.format("HTTP %d", status)
+    resp["Status"] = string.format("HTTP %d", status)
+  end
+  local content_type = clean_header_value(headers, "content-type")
+  if content_type then
+    resp["Content-Type"] = content_type
+  end
+  local a2a_ver = clean_header_value(headers, "a2a-version")
+  if a2a_ver then
+    resp["A2A-Version"] = a2a_ver
   end
   if type(extra) == "table" then
     if non_empty_string(extra.id) then
-      exchange["Response ID"] = extra.id
+      resp["ID"] = extra.id
     end
     if non_empty_string(extra.state) then
-      exchange["Response State"] = extra.state
+      resp["State"] = extra.state
     end
     if non_empty_string(extra.role) then
-      exchange["Response Role"] = extra.role
+      resp["Role"] = extra.role
     end
     if non_empty_string(extra.rpc_error) then
-      exchange["RPC Error"] = extra.rpc_error
+      resp["RPC Error"] = extra.rpc_error
     end
     if non_empty_string(extra.text) then
       local formatted = split_lines(extra.text, MAX_BODY_LEN)
       if formatted then
-        exchange["Response Text"] = formatted
+        resp["Text"] = formatted
       end
     end
   end
-  if non_empty_string(resp_body) then
-    exchange["Response Body"] = truncate_text(resp_body, MAX_BODY_LEN)
+  if has_resp_body then
+    resp["Body"] = truncate_text(raw_resp_body, MAX_BODY_LEN)
   end
-  return exchange
+
+  local exchange = stdnse.output_table()
+  exchange["Request"] = req
+  exchange["Response"] = resp
+
+  local meta = {
+    req_body = has_req_body and req_body or nil,
+    resp_body = has_resp_body and raw_resp_body or nil,
+  }
+  return exchange, meta
+end
+
+local function append_rendered_entry(lines, key, val, indent, raw_body_override)
+  local body_val = val
+  if key == "Body" and non_empty_string(raw_body_override) then
+    body_val = format_body_for_display(raw_body_override) or val
+  end
+
+  if type(body_val) == "table" then
+    table.insert(lines, indent .. key .. ":")
+    local child_indent = indent .. "  "
+    if #body_val > 0 then
+      for _, item in ipairs(body_val) do
+        table.insert(lines, child_indent .. tostring(item))
+      end
+    else
+      for k, v in pairs(body_val) do
+        if type(k) == "string" then
+          append_rendered_entry(lines, k, v, child_indent, nil)
+        end
+      end
+    end
+  else
+    table.insert(lines, indent .. key .. ": " .. tostring(body_val))
+  end
+end
+
+local function render_exchange_section(lines, section_table, meta, base_indent)
+  local child_indent = base_indent .. "  "
+  for section_key, section_val in pairs(section_table) do
+    if type(section_key) == "string" and type(section_val) == "table" then
+      table.insert(lines, base_indent .. section_key .. ":")
+      local body_override
+      if type(meta) == "table" then
+        if section_key == "Request" then
+          body_override = meta.req_body
+        elseif section_key == "Response" then
+          body_override = meta.resp_body
+        end
+      end
+      for field_key, field_val in pairs(section_val) do
+        if type(field_key) == "string" then
+          append_rendered_entry(lines, field_key, field_val, child_indent, body_override)
+        end
+      end
+    end
+  end
+end
+
+local function render_normal_output(output, checks, exchange_meta)
+  local lines = { "" }
+  for k, v in pairs(output) do
+    if k == "Endpoint Checks" and type(checks) == "table" and #checks > 0 then
+      table.insert(lines, "  Endpoint Checks:")
+      for _, row in ipairs(format_checks_aligned(checks)) do
+        table.insert(lines, "    " .. row)
+      end
+    elseif k == "Probe Exchange" and type(v) == "table" then
+      table.insert(lines, "  Probe Exchange:")
+      render_exchange_section(lines, v, exchange_meta, "    ")
+    elseif k == "Probe Exchanges" and type(v) == "table" then
+      table.insert(lines, "  Probe Exchanges:")
+      for label, ex_val in pairs(v) do
+        if type(label) == "string" and type(ex_val) == "table" then
+          table.insert(lines, "    " .. label .. ":")
+          local meta = type(exchange_meta) == "table" and exchange_meta[label] or nil
+          render_exchange_section(lines, ex_val, meta, "      ")
+        end
+      end
+    elseif type(k) == "string" then
+      append_rendered_entry(lines, k, v, "  ", nil)
+    end
+  end
+  return table.concat(lines, "\n")
 end
 
 local function build_message_payload(message_text)
@@ -794,40 +1199,40 @@ local function probe_direct_message(host, port, path, base_headers, message_text
   local payload = build_message_payload(message_text)
   local res = http.post(host, port, path, { header = headers }, nil, payload)
   if not (res and res.status) then
-    table.insert(checks, string.format("POST %s -> No response (A2A Message)", path))
-    return nil
+    record_check(checks, "POST", path, nil, "A2A Message")
+    return nil, nil, nil, nil, false
   end
 
-  local resp_ver = type(res.header) == "table" and res.header["a2a-version"] or nil
+  local resp_ver = clean_header_value(res.header, "a2a-version")
   local raw_body = res.body or ""
   local ok, body = json.parse(raw_body)
 
   if res.status == 401 or res.status == 403 then
-    table.insert(checks, string.format("POST %s -> HTTP %d (A2A Message) [auth required]", path, res.status))
-    local exchange = build_exchange_table("POST", path, "A2A Message", payload, res.status, raw_body)
-    return string.format("Active - Authentication Required (A2A Message, HTTP %d at %s)", res.status, path),
-      resp_ver, exchange, true
+    record_check(checks, "POST", path, res.status, "A2A Message", "auth required")
+    local exchange, meta = build_exchange_table("POST", path, "A2A Message", payload, res)
+    return string.format("Active - Authentication Required (HTTP %d, A2A Message at %s)", res.status, path),
+      resp_ver, exchange, meta, true
   end
 
   if ok and is_object(body) then
     local info = extract_a2a_message_info(body)
     if info then
-      local note = non_empty_string(info.state) and (" [state=" .. info.state .. "]") or ""
-      table.insert(checks, string.format("POST %s -> HTTP %d (A2A Message)%s", path, res.status, note))
-      local exchange = build_exchange_table("POST", path, "A2A Message", payload, res.status, raw_body, info)
-      return string.format("Active (A2A Message, HTTP %d at %s)", res.status, path),
-        resp_ver, exchange, true
+      local note = non_empty_string(info.state) and ("state=" .. info.state) or nil
+      record_check(checks, "POST", path, res.status, "A2A Message", note)
+      local exchange, meta = build_exchange_table("POST", path, "A2A Message", payload, res, info)
+      return string.format("Active (HTTP %d, A2A Message at %s)", res.status, path),
+        resp_ver, exchange, meta, true
     end
   end
 
-  table.insert(checks, string.format("POST %s -> HTTP %d (A2A Message)", path, res.status))
+  record_check(checks, "POST", path, res.status, "A2A Message")
   if res.status ~= 404 or (ok and not is_generic_404(body)) then
-    local exchange = build_exchange_table("POST", path, "A2A Message", payload, res.status, raw_body)
-    return string.format("Responding (HTTP %d at %s, non-standard A2A response)", res.status, path),
-      resp_ver, exchange, false
+    local exchange, meta = build_exchange_table("POST", path, "A2A Message", payload, res)
+    return string.format("Responding (HTTP %d, non-standard A2A response at %s)", res.status, path),
+      resp_ver, exchange, meta, false
   end
 
-  return nil, resp_ver, nil, false
+  return nil, resp_ver, nil, nil, false
 end
 
 local function probe_jsonrpc_endpoint(host, port, path, base_headers, method, payload, checks)
@@ -839,58 +1244,96 @@ local function probe_jsonrpc_endpoint(host, port, path, base_headers, method, pa
 
   local res = http.post(host, port, path, { header = headers }, nil, payload)
   if not (res and res.status) then
-    table.insert(checks, string.format("POST %s -> No response (JSONRPC %s)", path, method))
-    return nil, nil, nil, false, false, false
+    record_check(checks, "POST", path, nil, "JSONRPC " .. method)
+    return nil, nil, nil, nil, false, false, false
   end
 
-  local resp_ver = type(res.header) == "table" and res.header["a2a-version"] or nil
+  local resp_ver = clean_header_value(res.header, "a2a-version")
   local raw_body = res.body or ""
   local ok, body = json.parse(raw_body)
 
   if res.status == 401 or res.status == 403 then
-    table.insert(checks, string.format("POST %s -> HTTP %d (JSONRPC %s) [auth required]", path, res.status, method))
-    local exchange = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res.status, raw_body)
-    return string.format("Active - Authentication Required (JSONRPC %s, HTTP %d at %s)", method, res.status, path),
-      resp_ver, exchange, true, false, true
+    record_check(checks, "POST", path, res.status, "JSONRPC " .. method, "auth required")
+    local exchange, meta = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res)
+    return string.format("Active - Authentication Required (HTTP %d, JSONRPC %s at %s)", res.status, method, path),
+      resp_ver, exchange, meta, true, false, true
   end
 
   if ok and is_object(body) and body.jsonrpc == "2.0" then
     if is_present(body.result) then
       local extra = extract_a2a_message_info(body.result) or extract_a2a_message_info(body)
-      table.insert(checks, string.format("POST %s -> HTTP %d (JSONRPC %s) [result]", path, res.status, method))
-      local exchange = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res.status, raw_body, extra)
-      return string.format("Active (JSONRPC %s, HTTP %d at %s)", method, res.status, path),
-        resp_ver, exchange, true, false, true
+      record_check(checks, "POST", path, res.status, "JSONRPC " .. method, "result")
+      local exchange, meta = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res, extra)
+      return string.format("Active (HTTP %d, JSONRPC %s at %s)", res.status, method, path),
+        resp_ver, exchange, meta, true, false, true
     elseif is_object(body.error) then
       local code = is_present(body.error.code) and tostring(body.error.code) or "?"
       local msg = non_empty_string(body.error.message) and body.error.message or "error"
-      local rpc_err = string.format("%s: %s", code, msg)
-      table.insert(checks, string.format("POST %s -> HTTP %d (JSONRPC %s) [RPC error %s]", path, res.status, method, code))
-      local exchange = build_exchange_table(
-        "POST", path, "JSONRPC " .. method, payload, res.status, raw_body,
+      local rpc_err = string.format("%s (%s)", code, msg)
+      record_check(checks, "POST", path, res.status, "JSONRPC " .. method, "RPC error " .. code)
+      local exchange, meta = build_exchange_table(
+        "POST", path, "JSONRPC " .. method, payload, res,
         { rpc_error = rpc_err }
       )
-      return string.format("Active (JSONRPC %s, HTTP %d, RPC error %s: %s at %s)", method, res.status, code, msg, path),
-        resp_ver, exchange, true, false, true
+      return string.format("Active (HTTP %d, JSONRPC %s at %s, RPC error %s: %s)", res.status, method, path, code, msg),
+        resp_ver, exchange, meta, true, false, true
     end
   end
 
-  table.insert(checks, string.format("POST %s -> HTTP %d (JSONRPC %s)", path, res.status, method))
+  record_check(checks, "POST", path, res.status, "JSONRPC " .. method)
   local should_try_message = (res.status ~= 404) or (ok and not is_generic_404(body))
   if should_try_message then
-    local exchange = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res.status, raw_body)
-    return string.format("Responding (HTTP %d at %s, non-JSON-RPC response)", res.status, path),
-      resp_ver, exchange, false, true, true
+    local exchange, meta = build_exchange_table("POST", path, "JSONRPC " .. method, payload, res)
+    return string.format("Responding (HTTP %d, non-JSON-RPC response at %s)", res.status, path),
+      resp_ver, exchange, meta, false, true, true
   end
 
   return string.format("Unresponsive / Filtered (HTTP %d at %s)", res.status, path),
-    resp_ver, nil, false, false, true
+    resp_ver, nil, nil, false, false, true
 end
 
-local function probe_interface(host, port, iface, version_family, proto_version, supports_extended, custom_endpoint, custom_message)
+local function has_remaining_required_path(probe_paths, checked_paths, required_paths)
+  local in_probe = {}
+  for _, p in ipairs(probe_paths) do
+    in_probe[p] = true
+  end
+  for _, p in ipairs(required_paths) do
+    if in_probe[p] and not checked_paths[p] then
+      return true
+    end
+  end
+  return false
+end
+
+local function exchange_label(exchange)
+  local req = exchange and exchange["Request"]
+  if type(req) == "table" and non_empty_string(req["Target"]) and non_empty_string(req["Format"]) then
+    return string.format("%s (%s)", req["Target"], req["Format"])
+  end
+  return "Endpoint"
+end
+
+local function format_probe_result(active_results, checks)
+  if #active_results == 1 then
+    local item = active_results[1]
+    return item.summary, item.exchange, item.meta, false
+  end
+  local summaries = {}
+  local exchanges = stdnse.output_table()
+  local metas = {}
+  for _, item in ipairs(active_results) do
+    table.insert(summaries, item.summary)
+    local label = exchange_label(item.exchange)
+    exchanges[label] = item.exchange
+    metas[label] = item.meta
+  end
+  return table.concat(summaries, "; "), exchanges, metas, true
+end
+
+local function probe_interface(host, port, iface, version_family, proto_version, supports_extended, custom_endpoints, custom_message)
   local binding = (iface.binding or "JSONRPC"):upper()
   if binding == "GRPC" then
-    return "Skipped (GRPC binding; HTTP probe not applicable)", nil, nil, nil
+    return "Skipped (GRPC binding; HTTP probe not applicable)", nil, nil, nil, nil, false
   end
 
   local base_path = extract_base_path(iface.url)
@@ -901,6 +1344,10 @@ local function probe_interface(host, port, iface, version_family, proto_version,
   end
 
   local checks = {}
+  local checked_paths = {}
+  local active_results = {}
+  local has_custom_endpoints = (type(custom_endpoints) == "table" and #custom_endpoints > 0)
+  local required_paths = has_custom_endpoints and custom_endpoints or CORE_A2A_PATHS
   local probe_message = non_empty_string(custom_message) and custom_message or DEFAULT_PROBE_MESSAGE
   local has_custom_message = non_empty_string(custom_message)
 
@@ -919,137 +1366,211 @@ local function probe_interface(host, port, iface, version_family, proto_version,
       primary_target = join_path(base_path, supports_extended and "/v1/card" or "/v1/tasks/00000000-0000-0000-0000-000000000000")
     end
 
-    local rest_paths = build_probe_paths(primary_target, custom_endpoint, COMMON_REST_ENDPOINTS, false)
-    local best_summary, best_ver, best_exchange
+    local rest_paths = build_probe_paths(primary_target, custom_endpoints, COMMON_REST_ENDPOINTS, false)
+    local best_summary, best_ver, best_exchange, best_meta
 
     for i, target_path in ipairs(rest_paths) do
+      checked_paths[target_path] = true
       local res = http.get(host, port, target_path, { header = rest_headers })
       if not (res and res.status) then
-        table.insert(checks, string.format("GET %s -> No response (HTTP+JSON)", target_path))
-        if i == 1 then
-          return "Unresponsive / Filtered", nil, checks, nil
+        record_check(checks, "GET", target_path, nil, "HTTP+JSON")
+        if i == 1 and #active_results == 0 then
+          return "Unresponsive / Filtered", nil, checks, nil, nil, false
         end
       else
-        local resp_ver = type(res.header) == "table" and res.header["a2a-version"] or nil
+        local resp_ver = clean_header_value(res.header, "a2a-version")
+        if resp_ver and not best_ver then
+          best_ver = resp_ver
+        end
         local raw_body = res.body or ""
         local ok, body = json.parse(raw_body)
-        table.insert(checks, string.format("GET %s -> HTTP %d (HTTP+JSON)", target_path, res.status))
+        record_check(checks, "GET", target_path, res.status, "HTTP+JSON")
 
         if res.status == 200 then
           local info = ok and extract_a2a_message_info(body) or nil
-          local exchange = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res.status, raw_body, info)
-          return string.format("Active (HTTP+JSON, HTTP 200 at %s)", target_path), resp_ver, checks, exchange
+          local exchange, meta = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res, info)
+          table.insert(active_results, {
+            summary = string.format("Active (HTTP 200, HTTP+JSON at %s)", target_path),
+            exchange = exchange,
+            meta = meta,
+          })
+          if not has_remaining_required_path(rest_paths, checked_paths, required_paths) then
+            break
+          end
         elseif res.status == 401 or res.status == 403 then
-          local exchange = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res.status, raw_body)
-          return string.format("Active - Authentication Required (HTTP+JSON, HTTP %d at %s)", res.status, target_path), resp_ver, checks, exchange
+          local exchange, meta = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res)
+          table.insert(active_results, {
+            summary = string.format("Active - Authentication Required (HTTP %d, HTTP+JSON at %s)", res.status, target_path),
+            exchange = exchange,
+            meta = meta,
+          })
+          if not has_remaining_required_path(rest_paths, checked_paths, required_paths) then
+            break
+          end
         elseif res.status == 400 or res.status == 405 or (res.status == 404 and ok and not is_generic_404(body)) then
           if ok and is_object(body) then
-            local exchange = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res.status, raw_body)
+            local exchange, meta = build_exchange_table("GET", target_path, "HTTP+JSON", nil, res)
             if not best_exchange then
-              best_summary = string.format("Active (HTTP+JSON, HTTP %d at %s)", res.status, target_path)
-              best_ver = resp_ver
+              best_summary = string.format("Active (HTTP %d, HTTP+JSON at %s)", res.status, target_path)
+              best_ver = resp_ver or best_ver
               best_exchange = exchange
+              best_meta = meta
             end
           end
           if res.status == 405 then
-            local msg_summary, msg_ver, msg_exchange, msg_conclusive =
+            local msg_summary, msg_ver, msg_exchange, msg_meta, msg_conclusive =
               probe_direct_message(host, port, target_path, headers, probe_message, checks)
+            if msg_ver and not best_ver then
+              best_ver = msg_ver
+            end
             if msg_conclusive then
-              return msg_summary, msg_ver or resp_ver, checks, msg_exchange
+              table.insert(active_results, {
+                summary = msg_summary,
+                exchange = msg_exchange,
+                meta = msg_meta,
+              })
+              if not has_remaining_required_path(rest_paths, checked_paths, required_paths) then
+                break
+              end
             elseif msg_exchange and not best_exchange then
               best_summary = msg_summary
-              best_ver = msg_ver or resp_ver
+              best_ver = msg_ver or resp_ver or best_ver
               best_exchange = msg_exchange
+              best_meta = msg_meta
             end
           end
         elseif not best_summary then
           best_summary = string.format("Unresponsive / Filtered (HTTP %d at %s)", res.status, target_path)
-          best_ver = resp_ver
+          best_ver = resp_ver or best_ver
         end
       end
     end
 
-    if best_summary then
-      return best_summary, best_ver, checks, best_exchange
+    if #active_results > 0 then
+      local summary, ex_out, meta_out, is_multi = format_probe_result(active_results, checks)
+      return summary, best_ver, checks, ex_out, meta_out, is_multi
     end
-    return "Unresponsive / Filtered", nil, checks, nil
+    if best_summary then
+      return best_summary, best_ver, checks, best_exchange, best_meta, false
+    end
+    return "Unresponsive / Filtered", nil, checks, nil, nil, false
   end
 
   -- JSON-RPC 2.0 and Direct A2A Message probing
   local method, rpc_payload = build_jsonrpc_probe(version_family, supports_extended)
-  local probe_paths = build_probe_paths(base_path, custom_endpoint, COMMON_A2A_ENDPOINTS)
-  local best_summary, best_ver, best_exchange
+  local probe_paths = build_probe_paths(base_path, custom_endpoints, COMMON_A2A_ENDPOINTS)
+  local best_summary, best_ver, best_exchange, best_meta
   local any_connected = false
 
   for i, path in ipairs(probe_paths) do
+    checked_paths[path] = true
     if has_custom_message then
-      local msg_summary, msg_ver, msg_exchange, msg_conclusive =
+      local msg_summary, msg_ver, msg_exchange, msg_meta, msg_conclusive =
         probe_direct_message(host, port, path, headers, probe_message, checks)
-      if msg_ver or msg_exchange then
+      if msg_ver or msg_exchange or msg_conclusive then
         any_connected = true
+      end
+      if msg_ver and not best_ver then
+        best_ver = msg_ver
       end
       if msg_conclusive then
-        return msg_summary, msg_ver, checks, msg_exchange
-      elseif msg_exchange and not best_exchange then
-        best_summary = msg_summary
-        best_ver = msg_ver
-        best_exchange = msg_exchange
-      end
-
-      local rpc_summary, rpc_ver, rpc_exchange, rpc_conclusive, _, rpc_connected =
-        probe_jsonrpc_endpoint(host, port, path, headers, method, rpc_payload, checks)
-      if rpc_connected then
-        any_connected = true
-      end
-      if rpc_conclusive then
-        return rpc_summary, rpc_ver or msg_ver, checks, rpc_exchange
-      elseif rpc_exchange and not best_exchange then
-        best_summary = rpc_summary
-        best_ver = rpc_ver or msg_ver
-        best_exchange = rpc_exchange
-      elseif rpc_summary and not best_summary then
-        best_summary = rpc_summary
-        best_ver = rpc_ver or msg_ver
-      end
-    else
-      local rpc_summary, rpc_ver, rpc_exchange, rpc_conclusive, try_message, rpc_connected =
-        probe_jsonrpc_endpoint(host, port, path, headers, method, rpc_payload, checks)
-      if rpc_connected then
-        any_connected = true
-      end
-      if rpc_conclusive then
-        return rpc_summary, rpc_ver, checks, rpc_exchange
-      end
-
-      if try_message then
-        local msg_summary, msg_ver, msg_exchange, msg_conclusive =
-          probe_direct_message(host, port, path, headers, probe_message, checks)
-        if msg_conclusive then
-          return msg_summary, msg_ver or rpc_ver, checks, msg_exchange
-        elseif msg_exchange and not best_exchange then
+        table.insert(active_results, {
+          summary = msg_summary,
+          exchange = msg_exchange,
+          meta = msg_meta,
+        })
+      else
+        if msg_exchange and not best_exchange then
           best_summary = msg_summary
-          best_ver = msg_ver or rpc_ver
+          best_ver = msg_ver or best_ver
           best_exchange = msg_exchange
+          best_meta = msg_meta
+        end
+
+        local rpc_summary, rpc_ver, rpc_exchange, rpc_meta, rpc_conclusive, _, rpc_connected =
+          probe_jsonrpc_endpoint(host, port, path, headers, method, rpc_payload, checks)
+        if rpc_connected then
+          any_connected = true
+        end
+        if rpc_ver and not best_ver then
+          best_ver = rpc_ver
+        end
+        if rpc_conclusive then
+          table.insert(active_results, {
+            summary = rpc_summary,
+            exchange = rpc_exchange,
+            meta = rpc_meta,
+          })
         elseif rpc_exchange and not best_exchange then
           best_summary = rpc_summary
-          best_ver = rpc_ver
+          best_ver = rpc_ver or msg_ver or best_ver
           best_exchange = rpc_exchange
+          best_meta = rpc_meta
+        elseif rpc_summary and not best_summary then
+          best_summary = rpc_summary
+          best_ver = rpc_ver or msg_ver or best_ver
+        end
+      end
+    else
+      local rpc_summary, rpc_ver, rpc_exchange, rpc_meta, rpc_conclusive, try_message, rpc_connected =
+        probe_jsonrpc_endpoint(host, port, path, headers, method, rpc_payload, checks)
+      if rpc_connected then
+        any_connected = true
+      end
+      if rpc_ver and not best_ver then
+        best_ver = rpc_ver
+      end
+      if rpc_conclusive then
+        table.insert(active_results, {
+          summary = rpc_summary,
+          exchange = rpc_exchange,
+          meta = rpc_meta,
+        })
+      elseif try_message then
+        local msg_summary, msg_ver, msg_exchange, msg_meta, msg_conclusive =
+          probe_direct_message(host, port, path, headers, probe_message, checks)
+        if msg_ver and not best_ver then
+          best_ver = msg_ver
+        end
+        if msg_conclusive then
+          table.insert(active_results, {
+            summary = msg_summary,
+            exchange = msg_exchange,
+            meta = msg_meta,
+          })
+        elseif msg_exchange and not best_exchange then
+          best_summary = msg_summary
+          best_ver = msg_ver or rpc_ver or best_ver
+          best_exchange = msg_exchange
+          best_meta = msg_meta
+        elseif rpc_exchange and not best_exchange then
+          best_summary = rpc_summary
+          best_ver = rpc_ver or best_ver
+          best_exchange = rpc_exchange
+          best_meta = rpc_meta
         end
       elseif rpc_summary and not best_summary then
         best_summary = rpc_summary
-        best_ver = rpc_ver
+        best_ver = rpc_ver or best_ver
       end
     end
 
+    if #active_results > 0 and not has_remaining_required_path(probe_paths, checked_paths, required_paths) then
+      break
+    end
     if i == 1 and not any_connected then
-      return "Unresponsive / Filtered", nil, checks, nil
+      return "Unresponsive / Filtered", nil, checks, nil, nil, false
     end
   end
 
-  if best_summary then
-    return best_summary, best_ver, checks, best_exchange
+  if #active_results > 0 then
+    local summary, ex_out, meta_out, is_multi = format_probe_result(active_results, checks)
+    return summary, best_ver, checks, ex_out, meta_out, is_multi
   end
-  return "Unresponsive / Filtered", nil, checks, nil
+  if best_summary then
+    return best_summary, best_ver, checks, best_exchange, best_meta, false
+  end
+  return "Unresponsive / Filtered", nil, checks, nil, nil, false
 end
 
 local function fetch_agent_card(host, port, custom_path)
@@ -1068,10 +1589,10 @@ end
 
 action = function(host, port)
   local custom_path = stdnse.get_script_args(SCRIPT_NAME .. ".path")
-  local custom_endpoint = stdnse.get_script_args(SCRIPT_NAME .. ".endpoint")
+  local custom_endpoints = parse_endpoint_arg(stdnse.get_script_args(SCRIPT_NAME .. ".endpoint"))
   local custom_message = stdnse.get_script_args(SCRIPT_NAME .. ".message")
   local do_probe = parse_bool(stdnse.get_script_args(SCRIPT_NAME .. ".probe"))
-    or non_empty_string(custom_endpoint)
+    or (#custom_endpoints > 0)
     or non_empty_string(custom_message)
 
   local card, discovered_path, response_headers = fetch_agent_card(host, port, custom_path)
@@ -1237,7 +1758,8 @@ action = function(host, port)
   end
 
   -- Optional probe of the preferred HTTP interface and common A2A endpoints
-  if do_probe and (#interfaces > 0 or non_empty_string(custom_endpoint)) then
+  local probe_checks, probe_exchange_meta
+  if do_probe and (#interfaces > 0 or #custom_endpoints > 0) then
     local target_iface = interfaces[1]
     if target_iface then
       -- Prefer the first non-GRPC interface if the primary is GRPC
@@ -1254,21 +1776,27 @@ action = function(host, port)
         protocol_version = primary_proto_ver,
       }
     end
-    local probe_result, probe_header_ver, probe_checks, probe_exchange = probe_interface(
+    local probe_result, probe_header_ver, checks, probe_exchange, exchange_meta, is_multi = probe_interface(
       host, port, target_iface, version_family, primary_proto_ver, supports_extended,
-      custom_endpoint, custom_message
+      custom_endpoints, custom_message
     )
+    probe_checks = checks
+    probe_exchange_meta = exchange_meta
     if non_empty_string(probe_header_ver) and not primary_proto_ver then
       output["Protocol Version"] = probe_header_ver .. " (from probe header)"
     end
     output["Endpoint Probe"] = probe_result
-    if type(probe_checks) == "table" and #probe_checks > 0 then
-      output["Endpoint Checks"] = probe_checks
+    if type(checks) == "table" and #checks > 0 then
+      output["Endpoint Checks"] = format_checks_xml(checks)
     end
     if probe_exchange then
-      output["Probe Exchange"] = probe_exchange
+      if is_multi then
+        output["Probe Exchanges"] = probe_exchange
+      else
+        output["Probe Exchange"] = probe_exchange
+      end
     end
   end
 
-  return output
+  return output, render_normal_output(output, probe_checks, probe_exchange_meta)
 end

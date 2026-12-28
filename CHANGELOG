@@ -9,8 +9,12 @@ o [NSE] Added script http-agent-card to discover Agent2Agent (A2A) protocol
     /workflow, /rpc, /jsonrpc, /a2a/rpc, /v1/a2a, /api/a2a, /message/send,
     /tasks/send, /tasks, /invoke) and REST paths
   - Supports JSON-RPC 2.0, HTTP+JSON REST, and direct A2A message envelopes,
-    with Endpoint Checks and Probe Exchange output in normal and XML formats
-  - Adds http-agent-card.endpoint and http-agent-card.message script args
+    with aligned Endpoint Checks and nested Probe Exchange / Probe Exchanges
+    output (pretty-printed JSON bodies and Content-Type/A2A-Version headers)
+    in normal output while keeping compact XML output
+  - Adds http-agent-card.endpoint (single path, comma-separated list, or Lua
+    table) and http-agent-card.message script args, and always checks both
+    /a2a and /a2a/workflow during default probing
   [OffSec OSAI Research]
 
 o [GH#3602][GH#3487] Fixed an issue where a connection failure in service scan
