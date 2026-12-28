@@ -53,6 +53,27 @@ for the detected A2A protocol version.
 -- |     AI Workflow Planning (workflow-planning): Use AI to plan and execute workflows [planning, orchestration]
 -- |_  Endpoint Probe: Active (JSONRPC GetExtendedAgentCard, HTTP 200 at /a2a)
 --
+-- @xmloutput
+-- <elem key="Name">A2A Orchestrator</elem>
+-- <elem key="Agent Version">2.0.0</elem>
+-- <elem key="Protocol Version">1.0</elem>
+-- <elem key="Discovery Path">/.well-known/agent-card.json</elem>
+-- <elem key="Provider">Example Corp (https://example.com)</elem>
+-- <elem key="Description">Central orchestrator that coordinates workflows.</elem>
+-- <table key="Interfaces">
+-- <elem>https://agent.example.com/a2a (JSONRPC, v1.0)</elem>
+-- <elem>https://agent.example.com/rest (HTTP+JSON, v1.0)</elem>
+-- </table>
+-- <elem key="Capabilities">extendedAgentCard=true, pushNotifications=false, streaming=true</elem>
+-- <elem key="Input Modes">text/plain, application/json</elem>
+-- <elem key="Output Modes">text/plain, application/json</elem>
+-- <elem key="Security Schemes">bearerAuth (http/bearer)</elem>
+-- <elem key="Signed">Yes (1 JWS signature)</elem>
+-- <table key="Skills">
+-- <elem>AI Workflow Planning (workflow-planning): Use AI to plan and execute workflows [planning, orchestration]</elem>
+-- </table>
+-- <elem key="Endpoint Probe">Active (JSONRPC GetExtendedAgentCard, HTTP 200 at /a2a)</elem>
+--
 -- @args http-agent-card.path Custom path for the Agent Card JSON. When unset,
 --       probes <code>/.well-known/agent-card.json</code> then
 --       <code>/.well-known/agent.json</code>.
@@ -64,9 +85,7 @@ author = "OffSec OSAI Research"
 license = "Same as Nmap--See https://nmap.org/book/man-legal.html"
 categories = {"discovery", "safe"}
 
-portrule = function(host, port)
-  return port.protocol == "tcp" and port.state == "open"
-end
+portrule = shortport.http
 
 local DEFAULT_PATHS = {
   "/.well-known/agent-card.json", -- A2A v0.3.0 / v1.0.0+ (RFC 8615)
