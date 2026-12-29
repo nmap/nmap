@@ -1751,9 +1751,12 @@ bool get_pcap_result(UltraScanInfo *USI, struct timeval *stime) {
       goodone = false;
 
       struct sctp_hdr sctp;
-      memcpy(&sctp, data, sizeof(sctp));
       struct dnet_sctp_chunkhdr chunk;
-      memcpy(&chunk, data + 12, sizeof(chunk));
+      if (datalen < sizeof(sctp) + sizeof(chunk))
+        continue;
+
+      memcpy(&sctp, data, sizeof(sctp));
+      memcpy(&chunk, (u8 *)data + sizeof(sctp), sizeof(chunk));
 
       u16 sport = ntohs(sctp.sh_sport);
       u16 dport = ntohs(sctp.sh_dport);
@@ -1808,11 +1811,11 @@ bool get_pcap_result(UltraScanInfo *USI, struct timeval *stime) {
       const void *encaps_data;
       unsigned int encaps_len;
       struct abstract_ip_hdr encaps_hdr;
-      struct icmp icmp;
-      memcpy(&icmp, data, sizeof(icmp));
-
+      struct icmp icmp = {};
       if (datalen < 8)
         continue;
+      memcpy(&icmp, data, MIN(datalen, sizeof(icmp)));
+
       if (icmp.icmp_type != 3 && icmp.icmp_type != 11)
         continue;
 
@@ -1861,23 +1864,23 @@ bool get_pcap_result(UltraScanInfo *USI, struct timeval *stime) {
           continue;
 
         if (encaps_hdr.proto == IPPROTO_TCP && !USI->prot_scan) {
-          struct tcp_hdr tcp;
-          memcpy(&tcp, encaps_data, sizeof(tcp));
+          struct tcp_hdr tcp = {};
+          memcpy(&tcp, encaps_data, MIN(encaps_len, sizeof(tcp)));
           if (ntohs(tcp.th_sport) != probe->sport() ||
               ntohs(tcp.th_dport) != probe->dport() ||
               ntohl(tcp.th_seq) != probe->tcpseq())
             continue;
         } else if (encaps_hdr.proto == IPPROTO_SCTP && !USI->prot_scan) {
-          struct sctp_hdr sctp;
-          memcpy(&sctp, encaps_data, sizeof(sctp));
+          struct sctp_hdr sctp = {};
+          memcpy(&sctp, encaps_data, MIN(encaps_len, sizeof(sctp)));
           if (ntohs(sctp.sh_sport) != probe->sport() ||
               ntohs(sctp.sh_dport) != probe->dport() ||
               ntohl(sctp.sh_vtag) != probe->sctpvtag())
             continue;
         } else if (encaps_hdr.proto == IPPROTO_UDP && !USI->prot_scan) {
           /* TODO: IPID verification */
-          struct udp_hdr udp;
-          memcpy(&udp, encaps_data, sizeof(udp));
+          struct udp_hdr udp = {};
+          memcpy(&udp, encaps_data, MIN(encaps_len, sizeof(udp)));
           if (ntohs(udp.uh_sport) != probe->sport() ||
               ntohs(udp.uh_dport) != probe->dport())
             continue;
@@ -1989,23 +1992,23 @@ bool get_pcap_result(UltraScanInfo *USI, struct timeval *stime) {
           continue;
 
         if (encaps_hdr.proto == IPPROTO_TCP && !USI->prot_scan) {
-          struct tcp_hdr tcp;
-          memcpy(&tcp, encaps_data, sizeof(tcp));
+          struct tcp_hdr tcp = {};
+          memcpy(&tcp, encaps_data, MIN(encaps_len, sizeof(tcp)));
           if (ntohs(tcp.th_sport) != probe->sport() ||
               ntohs(tcp.th_dport) != probe->dport() ||
               ntohl(tcp.th_seq) != probe->tcpseq())
             continue;
         } else if (encaps_hdr.proto == IPPROTO_SCTP && !USI->prot_scan) {
-          struct sctp_hdr sctp;
-          memcpy(&sctp, encaps_data, sizeof(sctp));
+          struct sctp_hdr sctp = {};
+          memcpy(&sctp, encaps_data, MIN(encaps_len, sizeof(sctp)));
           if (ntohs(sctp.sh_sport) != probe->sport() ||
               ntohs(sctp.sh_dport) != probe->dport() ||
               ntohl(sctp.sh_vtag) != probe->sctpvtag())
             continue;
         } else if (encaps_hdr.proto == IPPROTO_UDP && !USI->prot_scan) {
           /* TODO: IPID verification */
-          struct udp_hdr udp;
-          memcpy(&udp, encaps_data, sizeof(udp));
+          struct udp_hdr udp = {};
+          memcpy(&udp, encaps_data, MIN(encaps_len, sizeof(udp)));
           if (ntohs(udp.uh_sport) != probe->sport() ||
               ntohs(udp.uh_dport) != probe->dport())
             continue;
@@ -2174,8 +2177,8 @@ bool get_pcap_result(UltraScanInfo *USI, struct timeval *stime) {
           if (probe->isPing())
             ultrascan_ping_update(USI, hss, probeI, &rcvdtime, adjust_timing);
           else {
-            struct icmp icmp;
-            memcpy(&icmp, data, sizeof(icmp));
+            struct icmp icmp = {};
+            memcpy(&icmp, data, MIN(datalen, sizeof(icmp)));
             ultrascan_port_probe_update(USI, hss, probeI, PORT_OPEN, &rcvdtime, adjust_timing);
             if (sockaddr_storage_cmp(&hdr.src, &protoscanicmphackaddy) == 0)
               reason_sip.ss_family = AF_UNSPEC;
