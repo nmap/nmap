@@ -1270,6 +1270,21 @@ bool validatepkt(const u8 *ipc, unsigned *len) {
       return false;
     }
     break;
+  case IPPROTO_ICMP:
+  case IPPROTO_ICMPV6:
+    if (datalen < 8) {
+      if (o.debugging >= 3)
+        error("Rejecting ICMP packet because of incomplete header");
+      return false;
+    }
+    break;
+  case IPPROTO_SCTP:
+    if (datalen < sizeof(struct sctp_hdr) + sizeof(struct dnet_sctp_chunkhdr)) {
+      if (o.debugging >= 3)
+        error("Rejecting SCTP packet because of incomplete header");
+      return false;
+    }
+    break;
   default:
     break;
   }
