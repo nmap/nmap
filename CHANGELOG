@@ -15,7 +15,7 @@ o [NSE] Added script http-agent-card to discover Agent2Agent (A2A) protocol
   - Adds http-agent-card.endpoint (single path, comma-separated list, or Lua
     table) and http-agent-card.message script args, and always checks both
     /a2a and /a2a/workflow during default probing
-  [OffSec OSAI Research]
+  [mr8lu]
 
 o [GH#3602][GH#3487] Fixed an issue where a connection failure in service scan
   would cause Nmap to drop an existing softmatch classification for that

@@ -161,7 +161,7 @@ exchange in the output.
 --       A2A message endpoints. Supplying a custom prompt may trigger agent
 --       actions or side effects on the target. Default: <code>ping</code>.
 
-author = "OffSec OSAI Research"
+author = "mr8lu"
 license = "Same as Nmap--See https://nmap.org/book/man-legal.html"
 categories = {"discovery", "safe"}
 
