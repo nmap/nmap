@@ -1,5 +1,22 @@
 #Nmap Changelog ($Id$); -*-text-*-
 
+o [NSE] Added script http-agent-card to discover Agent2Agent (A2A) protocol
+  endpoints across v0.1, v0.2, v0.3, and v1.0+, parse their Agent Cards, and
+  optionally probe interfaces and enumerate request/response exchanges:
+  - Queries /.well-known/agent-card.json, /.well-known/agent.json, and common
+    alternate discovery paths (including subpath and root-level fallbacks)
+  - Supports fallback probing of common A2A endpoints (/a2a, /a2a/workflow,
+    /workflow, /rpc, /jsonrpc, /a2a/rpc, /v1/a2a, /api/a2a, /message/send,
+    /tasks/send, /tasks, /invoke) and REST paths
+  - Supports JSON-RPC 2.0, HTTP+JSON REST, and direct A2A message envelopes,
+    with aligned Endpoint Checks and nested Probe Exchange / Probe Exchanges
+    output (pretty-printed JSON bodies and Content-Type/A2A-Version headers)
+    in normal output while keeping compact XML output
+  - Adds http-agent-card.endpoint (single path, comma-separated list, or Lua
+    table) and http-agent-card.message script args, and always checks both
+    /a2a and /a2a/workflow during default probing
+  [mr8lu]
+
 o [GH#3602][GH#3487] Fixed an issue where a connection failure in service scan
   would cause Nmap to drop an existing softmatch classification for that
   service. [Martin Desrumaux]
