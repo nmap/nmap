@@ -1,747 +1,870 @@
 description = [[
-Lists DICOM objects stored on a PACS server using C-FIND queries at the
-STUDY, SERIES, and IMAGE levels.  Results are displayed hierarchically
-showing patients, studies, series and (optionally) individual instances.
+Enumerates studies, series, and instances on a DICOM Service Class Provider
+(SCP) using read-only C-FIND queries.
 
-The script negotiates an A-ASSOCIATE with the Study Root Query/Retrieve
-Information Model — FIND SOP Class and issues C-FIND-RQ at each level.
-It can also retrieve (download) individual DICOM instances using C-GET
-when the --script-args save option is set.
+By default, queries descend to <code>SERIES</code> level and request
+<code>NumberOfSeriesRelatedInstances</code> (0020,1209) so per-series
+image counts appear without issuing per-instance queries. Query volume and
+output are bounded (25 results per query, 50 sub-queries, and 40 listing
+lines by default; use <code>-v</code> to expand), and associations are
+serialized per host and reused across queries.
 
-This is a read-only, non-intrusive reconnaissance script suitable for
-auditing what data is accessible on a DICOM endpoint without proper
-access controls.
-
-NOTE: Many PACS servers accept C-FIND from any associated SCU with no
-authentication.  If the server returns results, it means patient data
-is exposed to any host that can reach the DICOM port — a critical
-finding for security assessments.
-
-INSTALLATION:
-  This script requires the enhanced dicom.lua library.
-  Copy dicom.lua to your Nmap nselib/ directory:
-    cp dicom.lua /usr/share/nmap/nselib/dicom.lua
+Use <code>dicom-get</code> to retrieve DICOM instances via C-GET.
 ]]
 
 ---
 -- @usage
 -- nmap -p 4242 --script dicom-cfind-ls <target>
---
 -- @usage
 -- nmap -p 4242 --script dicom-cfind-ls \
---   --script-args 'dicom-cfind-ls.called_ae=ORTHANC,dicom-cfind-ls.calling_ae=LAUNCHER' <target>
---
+--   --script-args dicom-cfind-ls.called_ae=ORTHANC,dicom-cfind-ls.level=IMAGE \
+--   <target>
 -- @usage
 -- nmap -p 4242 --script dicom-cfind-ls \
---   --script-args 'dicom-cfind-ls.level=SERIES,dicom-cfind-ls.max_results=50' <target>
+--   --script-args dicom-cfind-ls.private_tags='00091001:LO;00291010:OB' \
+--   <target>
 --
--- @usage  (download all matching instances to disk)
--- nmap -p 4242 --script dicom-cfind-ls \
---   --script-args 'dicom-cfind-ls.save=/tmp/dicom-dump' <target>
---
--- @args dicom-cfind-ls.called_ae   Target AE Title (default: "ANY-SCP")
--- @args dicom-cfind-ls.calling_ae  Our AE Title (default: "FINDSCU")
--- @args dicom-cfind-ls.level       Deepest query level: PATIENT, STUDY,
--- SERIES, IMAGE (default: "IMAGE")
--- @args dicom-cfind-ls.max_results Maximum results per level (default: 100)
--- @args dicom-cfind-ls.timeout     Response timeout in seconds (default: 10)
--- @args dicom-cfind-ls.max_pdu     Max PDU Length in bytes (default: 16384)
--- @args dicom-cfind-ls.patient_name  Filter by PatientName (wildcard *
--- allowed, default: "*")
--- @args dicom-cfind-ls.patient_id    Filter by PatientID (default: all)
--- @args dicom-cfind-ls.study_date    Filter by StudyDate (YYYYMMDD or range,
--- default: all)
--- @args dicom-cfind-ls.modality      Filter by Modality (CT, MR, etc.,
--- default: all)
--- @args dicom-cfind-ls.save         Directory to save DICOM files via C-GET
--- (default: disabled)
--- @args dicom-cfind-ls.info_model   Q/R Information Model: "study" or
--- "patient" (default: "study")
--- @args dicom-cfind-ls.full         Include extended return-key tags in
--- queries (StudyDate,
---                                   AccessionNumber, ModalitiesInStudy, etc.).
--- Some PACS servers
---                                   abort on unsupported tags; when set the
--- script auto-retries
---                                   with minimal tags on A-ABORT.  Default:
--- off (lean query).
+-- @args dicom-cfind-ls.called_ae     Target AE Title (default: dicom.called_aet
+--                                    or "ANY-SCP").
+-- @args dicom-cfind-ls.calling_ae    Our AE Title (default: dicom.calling_aet
+--                                    or "FINDSCU").
+-- @args dicom-cfind-ls.level         Deepest query level: PATIENT, STUDY,
+--                                    SERIES (default), or IMAGE (auto-selected
+--                                    when private_tags is set).
+-- @args dicom-cfind-ls.max_results   Maximum results per query (default: 25).
+-- @args dicom-cfind-ls.timeout       Response timeout time spec (default: 10s).
+-- @args dicom-cfind-ls.max_pdu       Max PDU length in bytes (default: 16384).
+-- @args dicom-cfind-ls.patient_name  Filter by PatientName (default: "*").
+-- @args dicom-cfind-ls.patient_id    Filter by PatientID (default: all).
+-- @args dicom-cfind-ls.study_date    Filter by StudyDate (YYYYMMDD or range).
+-- @args dicom-cfind-ls.modality      Filter by Modality (CT, MR, etc.).
+-- @args dicom-cfind-ls.private_tags  Optional private return keys to request as
+--                                    "GGGGEEEE[:VR];..." (auto-reserves Private
+--                                    Creator).
+-- @args dicom-cfind-ls.info_model    "study" (default, falls back to "patient")
+--                                    or "patient".
 --
 -- @output
 -- PORT     STATE SERVICE
 -- 4242/tcp open  dicom
 -- | dicom-cfind-ls:
--- |   DICOM Q/R Results (Study Root, FIND):
--- |   Patients: 3  Studies: 5  Series: 12  Instances: 47
--- |
--- |   [Patient] John Doe (ID: PATIENT001)
--- |     [Study] 2025-01-15 - CT Abdomen (1.2.3.4.5.1)
--- |       [Series] CT - 128 images (1.2.3.4.5.1.1)
--- |       [Series] CT - 64 images (1.2.3.4.5.1.2)
--- |     [Study] 2025-03-20 - MR Brain (1.2.3.4.5.2)
--- |       [Series] MR - 256 images (1.2.3.4.5.2.1)
--- |   [Patient] Jane Smith (ID: PATIENT002)
--- |     [Study] 2025-02-10 - CR Chest (1.2.3.4.5.3)
--- |       [Series] CR - 2 images (1.2.3.4.5.3.1)
--- |
--- |   WARNING: Patient data accessible without authentication
--- |_  Saved 47 instances to /tmp/dicom-dump/
+-- |   DICOM Q/R Results: (Study Root, FIND)
+-- |   Patients: 2
+-- |   Studies: 3
+-- |   Series: 4
+-- |   Instances: 47
+-- |   Listing:
+-- |     [Patient] John Doe (ID: PATIENT001)
+-- |       [Study] 20250115 - CT Abdomen (CT) 1.2.3.4.5.1
+-- |         [Series] #1 CT (30 images) 1.2.3.4.5.1.1
+-- |       [Study] 20250320 - MR Brain (MR) 1.2.3.4.5.2
+-- |         [Series] #1 MR (15 images) 1.2.3.4.5.2.1
+-- |     [Patient] Jane Smith (ID: PATIENT002)
+-- |       [Study] 20250210 - CR Chest (CR) 1.2.3.4.5.3
+-- |         [Series] #1 CR (2 images) 1.2.3.4.5.3.1
+-- |_  WARNING: Patient data accessible without authentication
+--
+-- @xmloutput
+-- <elem key="DICOM Q/R Results">(Study Root, FIND)</elem>
+-- <elem key="Patients">2</elem>
+-- <elem key="Studies">3</elem>
+-- <elem key="Series">4</elem>
+-- <elem key="Instances">47</elem>
+-- <table key="Listing">
+--   <elem>[Patient] John Doe (ID: PATIENT001)</elem>
+--   <elem>  [Study] 20250115 - CT Abdomen (CT) 1.2.3.4.5.1</elem>
+--   <elem>    [Series] #1 CT (30 images) 1.2.3.4.5.1.1</elem>
+-- </table>
+-- <elem key="WARNING">Patient data accessible without authentication</elem>
+--
+-- @see dicom-info.nse
+-- @see dicom-ping.nse
+-- @see dicom-brute.nse
+-- @see dicom-get.nse
 ---
 
-author   = "Paulino Calderon <paulino@calderonpale.com>"
-license  = "Same as Nmap -- See https://nmap.org/book/man-legal.html"
+author = {
+  "Paulino Calderon <paulino()calderonpale.com>",
+  "Tyler M <tmart234()gmail.com>",
+}
+license = "Same as Nmap--See https://nmap.org/book/man-legal.html"
 categories = {"discovery", "safe"}
 
+local dicom     = require "dicom"
+local math      = require "math"
+local nmap      = require "nmap"
 local shortport = require "shortport"
 local stdnse    = require "stdnse"
-local nmap      = require "nmap"
 local string    = require "string"
-local table     = require "table"
-local math      = require "math"
-local dicom     = require "dicom"
-local os = require "os"
 
--- Verify we have the enhanced library (not Nmap's built-in minimal version)
-assert(dicom.explicit_elem,
-  "\n\n  dicom-cfind-ls requires the enhanced dicom.lua library.\n" ..
-  "  Copy dicom.lua to your Nmap nselib/ directory:\n" ..
-  "    cp dicom.lua /usr/share/nmap/nselib/dicom.lua\n")
+local TS = dicom.TRANSFER_SYNTAX
+
+local VALID_LEVELS = {
+  PATIENT = true, STUDY = true, SERIES = true, IMAGE = true,
+}
+local MAX_CANCEL_DRAIN          = 64
+local DEFAULT_MAX_RESULTS       = 25
+local DEFAULT_MAX_SUBQUERIES    = 50
+local VERBOSE_MAX_SUBQUERIES    = 500
+local DEFAULT_MAX_LISTING_LINES = 40
+local DEFAULT_RETRIES           = 2
+
+local CFIND_TS = { TS.EXPLICIT_LE, TS.IMPLICIT_LE, TS.EXPLICIT_BE }
+
+local function tag(g, e, vr, val)
+  return { group = g, elem = e, vr = vr, value = val or "" }
+end
 
 portrule = shortport.port_or_service(
-  {104, 2345, 2761, 2762, 4242, 11112}, "dicom", "tcp", "open")
+  {104, 2345, 2761, 2762, 4242, 11112}, {"dicom", "dicom-tls"}, "tcp", "open")
 
 -----------------------------------------------------------------------
 -- HELPERS
 -----------------------------------------------------------------------
 
 local function get_arg(key, default)
-  return stdnse.get_script_args("dicom-cfind-ls." .. key) or default
+  local v = stdnse.get_script_args("dicom-cfind-ls." .. key)
+  if v == nil or type(v) == "boolean" then return default end
+  return v
 end
 
------------------------------------------------------------------------
--- C-FIND QUERY
------------------------------------------------------------------------
+local function first_nonempty(...)
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    if v and v ~= "" then return v end
+  end
+  return ""
+end
 
---- Hex-dump helper for debug level >= 2.
+local function effective_max_pdu(server_max_pdu, client_max_pdu)
+  if server_max_pdu and server_max_pdu > 0 then
+    return math.min(server_max_pdu, client_max_pdu)
+  end
+  return client_max_pdu
+end
+
+-- Build explicit private query tags, auto-reserving Private Creator (gggg,00xx)
+-- when a private data element (gggg,xxee) is requested.
+local function build_private_query_tags(priv_arg)
+  if not priv_arg or priv_arg == "" then return {} end
+  local parsed = dicom.parse_tag_spec(priv_arg)
+  local creators_seen = {}
+  for _, t in ipairs(parsed) do
+    if dicom.is_private_tag(t.group)
+        and t.elem >= 0x0010 and t.elem <= 0x00FF then
+      creators_seen[string.format("%04X,%04X", t.group, t.elem)] = true
+    end
+  end
+  local out = {}
+  for _, t in ipairs(parsed) do
+    if dicom.is_private_tag(t.group) and t.elem >= 0x1000 then
+      local c_elem = math.floor(t.elem / 0x100)
+      local c_key  = string.format("%04X,%04X", t.group, c_elem)
+      if not creators_seen[c_key] then
+        creators_seen[c_key] = true
+        out[#out + 1] = tag(t.group, c_elem, "LO")
+      end
+    end
+    out[#out + 1] = t
+  end
+  return out
+end
+
+-- Return a new tag list combining base and extra without duplicates.
+local function combine_tags(base, extra)
+  local out, seen = {}, {}
+  for _, t in ipairs(base) do
+    seen[string.format("%04X,%04X", t.group, t.elem)] = true
+    out[#out + 1] = t
+  end
+  for _, t in ipairs(extra or {}) do
+    local k = string.format("%04X,%04X", t.group, t.elem)
+    if not seen[k] then
+      seen[k] = true
+      out[#out + 1] = t
+    end
+  end
+  return out
+end
+
+local function format_private_lines(priv_list, indent)
+  local out = {}
+  for _, p in ipairs(priv_list or {}) do
+    if p.is_creator then
+      out[#out + 1] = string.format("%s[PrivateCreator %s] %s",
+          indent, p.tag, p.value)
+    elseif p.creator then
+      out[#out + 1] = string.format("%s[Private %s (%s)] %s",
+          indent, p.tag, p.creator, p.value)
+    else
+      out[#out + 1] = string.format("%s[Private %s] %s",
+          indent, p.tag, p.value)
+    end
+  end
+  return out
+end
+
 local function hexdump(label, data)
-  if not data or #data == 0 then return end
-  local parts = {}
-  for i = 1, #data do
-    parts[#parts + 1] = string.format("%02X", string.byte(data, i))
-    if i % 32 == 0 then parts[#parts + 1] = "\n  " end
+  if data and #data > 0 and nmap.debugging() >= 2 then
+    stdnse.debug2("%s (%dB): %s", label, #data, stdnse.tohex(data))
   end
-  stdnse.debug2("%s (%d bytes):\n  %s", label, #data, table.concat(parts, " "))
 end
 
---- Perform a single C-FIND association + query cycle.
--- Opens an association, sends C-FIND-RQ + dataset, collects PENDING
--- responses until SUCCESS or error, then releases.
---
--- @param host         Nmap host object
--- @param port         Nmap port object
--- @param called_ae    Called AE Title
--- @param calling_ae   Calling AE Title
--- @param find_sop     SOP Class UID for the Q/R FIND model
--- @param query_tags   List of {group, elem, vr, value} for the query dataset
--- @param level        Q/R level string ("STUDY", "SERIES", "IMAGE")
--- @param max_pdu      Max PDU length
--- @param timeout_s    DIMSE timeout in seconds
--- @param max_results  Max results to collect
--- @return ok (bool), results_or_err (list of tag tables, or error string)
-local function do_cfind_once(host, port, called_ae, calling_ae, find_sop,
-                             query_tags, level, max_pdu, timeout_s,
-                                 max_results)
-  -- Associate
-  local ok, sock, pctxs, server_max_pdu, elapsed =
-    dicom.do_associate(host, port, called_ae, calling_ae, {find_sop}, max_pdu,
-        timeout_s)
+-----------------------------------------------------------------------
+-- REUSABLE C-FIND SESSION
+-----------------------------------------------------------------------
+
+local CfindSession = {}
+CfindSession.__index = CfindSession
+
+function CfindSession.new(host, port, called_ae, calling_ae, find_sop,
+    max_pdu, timeout_s, tls)
+  return setmetatable({
+    host            = host,
+    port            = port,
+    called_ae       = called_ae,
+    calling_ae      = calling_ae,
+    find_sop        = find_sop,
+    max_pdu         = max_pdu,
+    timeout_s       = timeout_s,
+    tls             = tls,
+    sock            = nil,
+    pctx_id         = nil,
+    ts              = nil,
+    eff_max         = max_pdu,
+    carry           = "",
+    msg_id          = 0,
+    dicom_confirmed = false,
+    -- Sticky fallback state avoids repeating A-ABORT storms across queries.
+    skip_private    = false,
+    minimal_levels  = {},
+  }, CfindSession)
+end
+
+function CfindSession:drop(send_abort)
+  if self.sock then
+    if send_abort then
+      dicom.do_abort(self.sock)
+    else
+      pcall(self.sock.close, self.sock)
+    end
+    self.sock = nil
+  end
+  self.pctx_id = nil
+  self.carry = ""
+end
+
+function CfindSession:release()
+  if self.sock then
+    dicom.do_release(self.sock, 3)
+    self.sock = nil
+  end
+  self.pctx_id = nil
+  self.carry = ""
+end
+
+function CfindSession:ensure_open()
+  if self.sock then return true end
+  local ok, sock, pctxs, server_max_pdu = dicom.do_associate(
+      self.host, self.port, self.called_ae, self.calling_ae,
+      { self.find_sop }, self.max_pdu, self.timeout_s, CFIND_TS,
+      nil, self.tls, DEFAULT_RETRIES)
+  local err_s = not ok and tostring(sock) or nil
+  if not ok and not self.tls and stdnse.get_script_args("dicom.tls") == nil
+      and (err_s == "UNEXPECTED_PDU(0x15)"
+          or err_s == "UNEXPECTED_PDU(0x16)") then
+    stdnse.debug1("C-FIND: TLS record on plaintext; retrying TLS")
+    self.tls = true
+    ok, sock, pctxs, server_max_pdu = dicom.do_associate(
+        self.host, self.port, self.called_ae, self.calling_ae,
+        { self.find_sop }, self.max_pdu, self.timeout_s, CFIND_TS,
+        nil, true, DEFAULT_RETRIES)
+    err_s = not ok and tostring(sock) or nil
+  end
   if not ok then
-    return false, sock
+    if err_s:find("^REJECT%(") or err_s == "A-ABORT" then
+      self.dicom_confirmed = true
+    end
+    return false, err_s
   end
 
+  self.dicom_confirmed = true
   local pctx_id = dicom.pick_accepted_pctx(pctxs)
   if not pctx_id then
     dicom.do_release(sock, 3)
-    return false, "No accepted presentation context for C-FIND"
+    return false, "NO_ACCEPTED_PCTX"
   end
 
-  -- Determine the negotiated transfer syntax for dataset encoding
-  local ts = dicom.get_accepted_ts(pctxs, pctx_id)
-      or dicom.TRANSFER_SYNTAX.EXPLICIT_LE
-  local eff_max = math.min(server_max_pdu or max_pdu, max_pdu)
+  self.sock    = sock
+  self.pctx_id = pctx_id
+  self.ts      = dicom.get_accepted_ts(pctxs, pctx_id) or TS.EXPLICIT_LE
+  self.eff_max = effective_max_pdu(server_max_pdu, self.max_pdu)
+  self.carry   = ""
+  self.msg_id  = 0
+  return true
+end
 
-  stdnse.debug1("C-FIND: pctx_id=%d  TS=%s  max_pdu=%d  tags=%d",
-    pctx_id, ts, eff_max, #query_tags)
+function CfindSession:query_once(query_tags, level, max_results)
+  local was_reused = (self.sock ~= nil)
+  local ok, err = self:ensure_open()
+  if not ok then return false, err end
 
-  -- Build command set (always Implicit VR LE) and dataset (negotiated TS)
-  local cmd_bytes = dicom.build_cfind_rq(1, find_sop)
-  local ds_bytes  = dicom.build_cfind_dataset(level, query_tags, ts)
+  self.msg_id = (self.msg_id % 65535) + 1
+  local cur_msg_id = self.msg_id
 
+  stdnse.debug1("C-FIND: level=%s msg_id=%d pctx_id=%d TS=%s tags=%d",
+      level, cur_msg_id, self.pctx_id, self.ts, #query_tags)
+
+  local cmd_bytes = dicom.build_cfind_rq(cur_msg_id, self.find_sop)
+  local ds_bytes  = dicom.build_cfind_dataset(level, query_tags, self.ts)
   hexdump("C-FIND command set", cmd_bytes)
   hexdump("C-FIND dataset", ds_bytes)
 
-  -- Send command + dataset via send_dimse (combines into single P-DATA-TF PDU)
-  ok = dicom.send_dimse(sock, pctx_id, cmd_bytes, ds_bytes, eff_max)
-  if not ok then
-    sock:close()
+  local sent_ok = dicom.send_dimse(
+      self.sock, self.pctx_id, cmd_bytes, ds_bytes, self.eff_max)
+  if not sent_ok then
+    self:drop(false)
+    if was_reused then
+      return self:query_once(query_tags, level, max_results)
+    end
     return false, "Failed to send C-FIND DIMSE message"
   end
 
-  -- Collect responses
-  local results = {}
-  local count = 0
-  local carry = ""  -- carry buffer for leftover bytes between recv_dimse calls
-
+  local results, count, cancelled, drain_count = {}, 0, false, 0
   while true do
     local pdu_type, cmd_elems, resp_ds_bytes, raw
-    pdu_type, cmd_elems, resp_ds_bytes, raw, carry =
-      dicom.recv_dimse(sock, timeout_s, carry)
+    pdu_type, cmd_elems, resp_ds_bytes, raw, self.carry =
+        dicom.recv_dimse(self.sock, self.timeout_s, self.carry)
 
     if not pdu_type then
       stdnse.debug1("C-FIND recv error: %s", tostring(raw))
-      break
+      if was_reused and count == 0 and tostring(raw) == "CONNECTION_RESET" then
+        self:drop(false)
+        return self:query_once(query_tags, level, max_results)
+      end
+      self:drop(true)
+      if #results > 0 then return true, results end
+      return false, tostring(raw)
     end
 
     if pdu_type == dicom.PDU_CODES.ABORT then
-      stdnse.debug1("C-FIND: received A-ABORT (sent %d tags at level %s)",
+      stdnse.debug1("C-FIND: received A-ABORT (tags=%d, level=%s)",
           #query_tags, level)
       hexdump("A-ABORT PDU", raw)
-      sock:close()
+      self:drop(false)
       if #results > 0 then return true, results end
       return false, "A-ABORT"
     end
 
     if pdu_type ~= dicom.PDU_CODES.DATA then
       stdnse.debug1("C-FIND: unexpected PDU type 0x%02X", pdu_type)
-      break
+      self:drop(true)
+      if #results > 0 then return true, results end
+      return false, string.format("UNEXPECTED_PDU(0x%02X)", pdu_type)
     end
 
-    -- Parse response status
-    local cfind_status = 0xFFFF
-    if cmd_elems and cmd_elems["0000,0900"] then
-      cfind_status = cmd_elems["0000,0900"].value
-    end
+    local st = cmd_elems and cmd_elems["0000,0900"]
+        and cmd_elems["0000,0900"].value or 0xFFFF
 
-    if cfind_status == dicom.STATUS.PENDING
-       or cfind_status == dicom.STATUS.PENDING_WARN then
-      -- Parse dataset with negotiated transfer syntax
-      if #resp_ds_bytes > 0 then
-        local ds_elems = dicom.parse_dataset(resp_ds_bytes, ts)
-        if ds_elems then
-          results[#results + 1] = ds_elems
-          count = count + 1
-          if count >= max_results then
-            stdnse.debug1("C-FIND: max_results (%d) reached", max_results)
-            break
+    if st == dicom.STATUS.PENDING or st == dicom.STATUS.PENDING_WARN then
+      if not cancelled then
+        if #resp_ds_bytes > 0 then
+          local ds_elems = dicom.parse_dataset(resp_ds_bytes, self.ts)
+          if ds_elems then
+            results[#results + 1] = ds_elems
+            count = count + 1
+            if count >= max_results then
+              stdnse.debug1("C-FIND: max_results (%d) reached; C-CANCEL-RQ",
+                  max_results)
+              dicom.send_dimse(self.sock, self.pctx_id,
+                  dicom.build_ccancel_rq(cur_msg_id), nil, self.eff_max)
+              cancelled = true
+            end
           end
         end
+      else
+        drain_count = drain_count + 1
+        if drain_count >= MAX_CANCEL_DRAIN then
+          stdnse.debug1("C-FIND: SCP ignored C-CANCEL-RQ after %d PDUs",
+              drain_count)
+          self:drop(true)
+          return true, results
+        end
       end
-    elseif cfind_status == dicom.STATUS.SUCCESS then
-      stdnse.debug1("C-FIND: SUCCESS — %d results", #results)
+    elseif st == dicom.STATUS.SUCCESS or st == dicom.STATUS.CANCEL
+        or (st >= 0xB000 and st <= 0xBFFF) then
+      stdnse.debug1("C-FIND: finished (status=0x%04X) -- %d results",
+          st, #results)
       break
     else
-      stdnse.debug1("C-FIND: status 0x%04X — stopping", cfind_status)
-      break
+      stdnse.debug1("C-FIND: failure status 0x%04X -- stopping", st)
+      if #results > 0 then return true, results end
+      return false, string.format("DIMSE_STATUS(0x%04X)", st)
     end
   end
-
-  dicom.do_release(sock, 3)
   return true, results
 end
 
---- Perform a C-FIND query with automatic fallback to minimal tags.
--- If the full query gets A-ABORT, retries with just QueryRetrieveLevel +
--- PatientName (the same minimal set that DCMTK findscu uses by default).
--- This handles servers that abort on unsupported return-key tags.
---
--- @param host         Nmap host object
--- @param port         Nmap port object
--- @param called_ae    Called AE Title
--- @param calling_ae   Calling AE Title
--- @param find_sop     SOP Class UID for the Q/R FIND model
--- @param query_tags   List of {group, elem, vr, value} for the query dataset
--- @param level        Q/R level string ("STUDY", "SERIES", "IMAGE")
--- @param max_pdu      Max PDU length
--- @param timeout_s    DIMSE timeout in seconds
--- @param max_results  Max results to collect
--- @param minimal_tags Optional fallback tag list (nil = auto-generate from
--- query_tags)
--- @return ok (bool), results_or_err (list of tag tables, or error string),
--- used_fallback (bool)
-local function do_cfind(host, port, called_ae, calling_ae, find_sop,
-                        query_tags, level, max_pdu, timeout_s, max_results,
-                        minimal_tags)
-  local ok, results = do_cfind_once(host, port, called_ae, calling_ae,
-    find_sop, query_tags, level, max_pdu, timeout_s, max_results)
-
-  if ok then
-    return true, results, false
-  end
-
-  -- If we got A-ABORT and have more than 2 tags, retry with minimal set
-  if results == "A-ABORT" and #query_tags > 2 then
-    if not minimal_tags then
-      -- Build minimal: keep only tags that have a non-empty filter value,
-      -- plus PatientName=* as a universal wildcard match key
-      minimal_tags = {}
-      for _, t in ipairs(query_tags) do
-        if t.value and t.value ~= "" then
-          minimal_tags[#minimal_tags + 1] = t
-        end
-      end
-      -- Ensure at least PatientName is present
-      local has_pn = false
-      for _, t in ipairs(minimal_tags) do
-        if t.group == 0x0010 and t.elem == 0x0010 then has_pn = true
-        break end
-      end
-      if not has_pn then
-        minimal_tags[#minimal_tags + 1] = {group=0x0010, elem=0x0010, vr="PN",
-            value="*"}
-      end
-    end
-
-    stdnse.debug1("C-FIND: A-ABORT with %d tags; retrying with %d minimal" ..
-                  " tags",
-      #query_tags, #minimal_tags)
-
-    ok, results = do_cfind_once(host, port, called_ae, calling_ae,
-      find_sop, minimal_tags, level, max_pdu, timeout_s, max_results)
-    if ok then
-      return true, results, true
-    end
-  end
-
-  return false, results, false
+local function is_tag_reject(err_s)
+  return err_s == "A-ABORT"
+      or err_s:find("^DIMSE_STATUS%(0xA9") ~= nil
+      or err_s:find("^DIMSE_STATUS%(0xC") ~= nil
 end
 
------------------------------------------------------------------------
--- C-GET RETRIEVAL
------------------------------------------------------------------------
-
---- Download DICOM instances via C-GET.
--- Handles incoming C-STORE sub-operations from the SCP and saves files.
-local function do_cget(host, port, called_ae, calling_ae, get_sop,
-                       storage_sops, query_tags, level, max_pdu,
-                       timeout_s, save_dir)
-  local all_sops = {get_sop}
-  for _, sop in ipairs(storage_sops) do
-    all_sops[#all_sops + 1] = sop
+-- Execute a C-FIND query with sticky 2-step fallback:
+--   1. standard + private tags (if priv_tags non-empty and not skipped)
+--   2. standard tags (if level not downgraded to minimal)
+--   3. minimal tags (preserving all user match filters)
+function CfindSession:query(std_tags, level, max_results, min_tags, priv_tags)
+  local tiers = {}
+  local has_priv = priv_tags and #priv_tags > 0 and not self.skip_private
+  if not self.minimal_levels[level] then
+    if has_priv then
+      tiers[#tiers + 1] = {
+        kind = "priv", tags = combine_tags(std_tags, priv_tags),
+      }
+    end
+    tiers[#tiers + 1] = { kind = "std", tags = std_tags }
+  elseif has_priv then
+    tiers[#tiers + 1] = {
+      kind = "priv", tags = combine_tags(min_tags or std_tags, priv_tags),
+    }
+  end
+  if min_tags and (#tiers == 0 or #min_tags < #tiers[#tiers].tags) then
+    tiers[#tiers + 1] = { kind = "min", tags = min_tags }
   end
 
-  local ok, sock, pctxs, server_max_pdu, elapsed =
-    dicom.do_associate(host, port, called_ae, calling_ae, all_sops, max_pdu,
-        timeout_s)
-  if not ok then
-    return 0, 0, sock
-  end
-
-  local pctx_id = dicom.pick_accepted_pctx(pctxs)
-  if not pctx_id then
-    dicom.do_release(sock, 3)
-    return 0, 0, "No accepted presentation context for C-GET"
-  end
-
-  local ts = dicom.get_accepted_ts(pctxs, pctx_id)
-      or dicom.TRANSFER_SYNTAX.EXPLICIT_LE
-  local eff_max = math.min(server_max_pdu or max_pdu, max_pdu)
-
-  -- Build and send C-GET-RQ
-  local cmd_bytes = dicom.build_cget_rq(1, get_sop)
-  local ds_bytes  = dicom.build_cfind_dataset(level, query_tags, ts)
-
-  dicom.send_dimse(sock, pctx_id, cmd_bytes, ds_bytes, eff_max)
-
-  local saved, errors = 0, 0
-  local carry = ""  -- carry buffer for leftover bytes between recv_dimse calls
-
-  while true do
-    local pdu_type, cmd_elems, resp_ds, raw
-    pdu_type, cmd_elems, resp_ds, raw, carry =
-      dicom.recv_dimse(sock, timeout_s, carry)
-
-    if not pdu_type then
-      stdnse.debug1("C-GET recv error: %s", tostring(raw))
-      break
+  local last_err, used_fb = nil, false
+  for idx, tier in ipairs(tiers) do
+    local ok, results = self:query_once(tier.tags, level, max_results)
+    if ok then
+      return true, results, used_fb or (tier.kind == "min")
     end
-    if pdu_type == dicom.PDU_CODES.ABORT then
-      stdnse.debug1("C-GET: received A-ABORT")
-      break
-    end
-    if pdu_type ~= dicom.PDU_CODES.DATA then
-      stdnse.debug1("C-GET: unexpected PDU 0x%02X", pdu_type)
-      break
-    end
-
-    local cmd_field = 0
-    if cmd_elems and cmd_elems["0000,0100"] then
-      cmd_field = cmd_elems["0000,0100"].value
-    end
-
-    if cmd_field == dicom.COMMAND_FIELD.C_STORE_RQ then
-      -- Incoming C-STORE sub-operation: save file to disk
-      local sop_class = ""
-      if cmd_elems["0000,0002"] then
-        sop_class = tostring(cmd_elems["0000,0002"].value):gsub("%z",
-            ""):gsub("%s+$", "")
-      end
-      local sop_instance = ""
-      if cmd_elems["0000,1000"] then
-        sop_instance = tostring(cmd_elems["0000,1000"].value):gsub("%z",
-            ""):gsub("%s+$", "")
-      end
-      if sop_instance == "" then sop_instance = dicom.generate_fake_uid() end
-      local msg_id_rsp = 1
-      if cmd_elems["0000,0110"] then
-        msg_id_rsp = cmd_elems["0000,0110"].value
-      end
-
-      local filename = sop_instance:gsub("[^%w%.]", "_") .. ".dcm"
-      local filepath = save_dir:gsub("[/\\]+$", "") .. "/" .. filename
-      local wok, werr = dicom.write_file(filepath, resp_ds)
-      if wok then
-        saved = saved + 1
-        stdnse.debug1("C-GET: saved %s (%d bytes)", filename, #resp_ds)
-      else
-        errors = errors + 1
-        stdnse.debug1("C-GET: save failed: %s", tostring(werr))
-      end
-
-      -- Send C-STORE-RSP
-      local rsp_cmd = dicom.build_cstore_rsp(msg_id_rsp, sop_class,
-          sop_instance)
-      dicom.send_dimse(sock, pctx_id, rsp_cmd, nil, eff_max)
-
-    elseif cmd_field == dicom.COMMAND_FIELD.C_GET_RSP then
-      local cget_status = 0xFFFF
-      if cmd_elems["0000,0900"] then
-        cget_status = cmd_elems["0000,0900"].value
-      end
-      if cget_status ~= dicom.STATUS.PENDING
-         and cget_status ~= dicom.STATUS.PENDING_WARN then
-        stdnse.debug1("C-GET: final RSP status 0x%04X", cget_status)
-        break
+    last_err = results
+    local err_s = tostring(results or "")
+    if idx < #tiers and is_tag_reject(err_s) then
+      used_fb = true
+      if tier.kind == "priv" then
+        self.skip_private = true
+        stdnse.debug1("C-FIND: %s with private tags at %s; disabling private",
+            err_s, level)
+      elseif tier.kind == "std" then
+        self.minimal_levels[level] = true
+        stdnse.debug1("C-FIND: %s with %d tags at %s; downgrading to minimal",
+            err_s, #tier.tags, level)
       end
     else
-      stdnse.debug1("C-GET: unknown command field 0x%04X", cmd_field)
+      break
     end
   end
-
-  dicom.do_release(sock, 3)
-  return saved, errors
+  return false, last_err, used_fb
 end
 
 -----------------------------------------------------------------------
 -- MAIN ACTION
 -----------------------------------------------------------------------
-action = function(host, port)
-  local called_ae   = get_arg("called_ae",    "ANY-SCP")
-  local calling_ae  = get_arg("calling_ae",   "FINDSCU")
-  local max_level   = get_arg("level",        "IMAGE"):upper()
-  local max_results = tonumber(get_arg("max_results", "100"))
-  local timeout_s   = tonumber(get_arg("timeout",     "10"))
-  local max_pdu     = tonumber(get_arg("max_pdu",     "16384"))
-  local pat_name    = get_arg("patient_name", "*")
-  local pat_id      = get_arg("patient_id",   "")
-  local study_date  = get_arg("study_date",   "")
-  local modality    = get_arg("modality",     "")
-  local save_dir    = get_arg("save",         nil)
-  local info_model  = get_arg("info_model",   "study"):lower()
 
-  -- Select Q/R SOP Classes based on information model
-  local find_sop, get_sop
-  if info_model == "patient" then
+action = function(host, port)
+  local called_ae = tostring(get_arg("called_ae",
+      stdnse.get_script_args("dicom.called_aet") or "ANY-SCP"))
+  local calling_ae = tostring(get_arg("calling_ae",
+      stdnse.get_script_args("dicom.calling_aet") or "FINDSCU"))
+  if #called_ae > 16 or #calling_ae > 16 then
+    local out = stdnse.output_table()
+    out["Error"] = "Called/Calling AE Title must be at most 16 bytes."
+    return out
+  end
+
+  local priv_tags = build_private_query_tags(get_arg("private_tags", nil))
+
+  local explicit_level = get_arg("level", nil)
+  local default_level = (#priv_tags > 0) and "IMAGE" or "SERIES"
+  local max_level = tostring(explicit_level or default_level):upper()
+  if not VALID_LEVELS[max_level] then
+    stdnse.debug1("Unknown level %q; defaulting to %s",
+        max_level, default_level)
+    max_level = default_level
+  end
+
+  local max_results = math.max(1, math.floor(
+      tonumber(get_arg("max_results", DEFAULT_MAX_RESULTS))
+      or DEFAULT_MAX_RESULTS))
+
+  local timeout_s = 10
+  local timeout_arg = get_arg("timeout", nil)
+  if timeout_arg ~= nil then
+    local parsed, terr = stdnse.parse_timespec(tostring(timeout_arg))
+    if parsed and parsed > 0 then
+      timeout_s = parsed
+    else
+      stdnse.debug1("Invalid timeout %q (%s); using 10s",
+          tostring(timeout_arg), tostring(terr))
+    end
+  end
+
+  local max_pdu = math.max(512, math.floor(
+      tonumber(get_arg("max_pdu", 16384)) or 16384))
+  local pat_name   = tostring(get_arg("patient_name", "*"))
+  local pat_id     = tostring(get_arg("patient_id",   ""))
+  local study_date = tostring(get_arg("study_date",   ""))
+  local modality   = tostring(get_arg("modality",     ""))
+  local explicit_model = get_arg("info_model", nil)
+  local info_model = tostring(explicit_model or "study"):lower()
+
+  local is_tls   = dicom.tls_enabled(port)
+  local verbose  = nmap.verbosity() > 1
+  local debug_on = nmap.debugging() > 0
+  local max_subqueries = (verbose or debug_on)
+      and VERBOSE_MAX_SUBQUERIES or DEFAULT_MAX_SUBQUERIES
+
+  local find_sop
+  if info_model == "patient" or max_level == "PATIENT" then
+    info_model = "patient"
     find_sop = dicom.SOP_CLASS.PATIENT_ROOT_QR_FIND
-    get_sop  = dicom.SOP_CLASS.PATIENT_ROOT_QR_GET
   else
+    info_model = "study"
     find_sop = dicom.SOP_CLASS.STUDY_ROOT_QR_FIND
-    get_sop  = dicom.SOP_CLASS.STUDY_ROOT_QR_GET
+  end
+
+  local run_ok, run_err, used_fallback, patients, patient_order,
+        study_count, series_count, instance_count, dicom_confirmed,
+        subquery_capped =
+    dicom.with_host_lock(host, function()
+      local sess = CfindSession.new(host, port, called_ae, calling_ae,
+          find_sop, max_pdu, timeout_s, is_tls)
+
+      -- Build STUDY-level standard + minimal tags. User-supplied study_date
+      -- and modality filters ALWAYS live in base so fallback never strips
+      -- filters and widens PHI queries.
+      local function build_study_tags(for_patient_id)
+        local base = (info_model == "patient")
+            and {
+              tag(0x0010, 0x0020, "LO", for_patient_id),
+              tag(0x0020, 0x000D, "UI"),
+            }
+            or {
+              tag(0x0010, 0x0010, "PN", pat_name),
+              tag(0x0010, 0x0020, "LO", pat_id),
+              tag(0x0020, 0x000D, "UI"),
+            }
+        if study_date ~= "" then
+          base[#base + 1] = tag(0x0008, 0x0020, "DA", study_date)
+        end
+        if modality ~= "" then
+          base[#base + 1] = tag(0x0008, 0x0061, "CS", modality)
+        end
+
+        local extra = {
+          tag(0x0008, 0x0020, "DA", study_date),
+          tag(0x0008, 0x0061, "CS", modality),
+          tag(0x0008, 0x1030, "LO"),
+        }
+        if info_model == "study" then
+          extra[#extra + 1] = tag(0x0010, 0x0030, "DA")
+          extra[#extra + 1] = tag(0x0010, 0x0040, "CS")
+        end
+        return combine_tags(base, extra), base
+      end
+
+      local pats, pat_order = {}, {}
+      local st_count, sr_count, inst_count = 0, 0, 0
+      local any_fallback, anon_counter, subqueries, capped = false, 0, 0, false
+
+      local function take_subquery()
+        if subqueries >= max_subqueries then
+          capped = true
+          return false
+        end
+        subqueries = subqueries + 1
+        return true
+      end
+
+      local function ensure_patient(pid_raw, pname_raw, psex, pdob, ppriv)
+        local pid = first_nonempty(pid_raw, "UNKNOWN")
+        local pname = first_nonempty(pname_raw, "UNKNOWN")
+        local pkey = pid
+        if pid == "UNKNOWN" then
+          if pname ~= "UNKNOWN" then
+            pkey = "UNKNOWN|" .. pname
+          else
+            anon_counter = anon_counter + 1
+            pkey = "UNKNOWN#" .. tostring(anon_counter)
+          end
+        end
+        if not pats[pkey] then
+          pats[pkey] = {
+            id = pid, name = pname, sex = psex or "", dob = pdob or "",
+            private_tags = ppriv or {}, studies = {},
+          }
+          pat_order[#pat_order + 1] = pkey
+        end
+        return pats[pkey]
+      end
+
+      local function add_study(pat, s)
+        pat.studies[#pat.studies + 1] = {
+          uid          = s["0020,000D"] or "",
+          date         = s["0008,0020"] or "",
+          description  = s["0008,1030"] or "",
+          modality     = first_nonempty(s["0008,0060"], s["0008,0061"]),
+          private_tags = dicom.extract_private_tags(s),
+          series       = {},
+        }
+        st_count = st_count + 1
+      end
+
+      local function run_top_query()
+        if info_model == "patient" then
+          local base_pat = {
+            tag(0x0010, 0x0010, "PN", pat_name),
+            tag(0x0010, 0x0020, "LO", pat_id),
+          }
+          local std_pat = combine_tags(base_pat, {
+            tag(0x0010, 0x0030, "DA"), tag(0x0010, 0x0040, "CS"),
+          })
+          local ok, rows, fb = sess:query(
+              std_pat, "PATIENT", max_results, base_pat, priv_tags)
+          if not ok then return false, rows end
+          if fb then any_fallback = true end
+          for _, p in ipairs(rows) do
+            ensure_patient(p["0010,0020"], p["0010,0010"],
+                p["0010,0040"], p["0010,0030"],
+                dicom.extract_private_tags(p))
+          end
+          if max_level ~= "PATIENT" then
+            for _, pkey in ipairs(pat_order) do
+              local pat = pats[pkey]
+              if pat.id ~= "UNKNOWN" then
+                if not take_subquery() then break end
+                local stags, sbase = build_study_tags(pat.id)
+                local sok, srows, sfb = sess:query(
+                    stags, "STUDY", max_results, sbase, priv_tags)
+                if sfb then any_fallback = true end
+                if sok and srows then
+                  for _, s in ipairs(srows) do add_study(pat, s) end
+                end
+              end
+            end
+          end
+          return true
+        end
+
+        local stags, sbase = build_study_tags("")
+        local ok, rows, fb = sess:query(
+            stags, "STUDY", max_results, sbase, priv_tags)
+        if not ok and (rows == "NO_ACCEPTED_PCTX"
+            or rows == "DIMSE_STATUS(0x0122)") and not explicit_model then
+          stdnse.debug1("C-FIND: Study Root unavailable (%s); trying Patient",
+              tostring(rows))
+          info_model = "patient"
+          find_sop = dicom.SOP_CLASS.PATIENT_ROOT_QR_FIND
+          sess:drop(false)
+          sess.find_sop = find_sop
+          sess.skip_private = false
+          sess.minimal_levels = {}
+          return run_top_query()
+        end
+        if not ok then return false, rows end
+        if fb then any_fallback = true end
+        for _, s in ipairs(rows) do
+          local pat = ensure_patient(s["0010,0020"], s["0010,0010"],
+              s["0010,0040"], s["0010,0030"], {})
+          add_study(pat, s)
+        end
+        return true
+      end
+
+      local top_ok, top_err = run_top_query()
+      if not top_ok then
+        is_tls = sess.tls
+        sess:release()
+        return false, top_err, any_fallback, pats, pat_order,
+            st_count, sr_count, inst_count, sess.dicom_confirmed, capped
+      end
+
+      -- SERIES-level C-FIND (requests 0020,1209 NumberOfSeriesRelatedInstances)
+      if (max_level == "SERIES" or max_level == "IMAGE") and not capped then
+        for _, pkey in ipairs(pat_order) do
+          local pat = pats[pkey]
+          for _, study in ipairs(pat.studies) do
+            if capped then break end
+            if study.uid ~= "" then
+              if not take_subquery() then break end
+              local min_series = {
+                tag(0x0020, 0x000D, "UI", study.uid),
+                tag(0x0020, 0x000E, "UI"),
+              }
+              if info_model == "patient" and pat.id ~= "UNKNOWN" then
+                min_series[#min_series + 1] = tag(0x0010, 0x0020, "LO", pat.id)
+              end
+              local std_series = combine_tags(min_series, {
+                tag(0x0008, 0x0060, "CS"), tag(0x0008, 0x103E, "LO"),
+                tag(0x0020, 0x0011, "IS"), tag(0x0020, 0x1209, "IS"),
+              })
+              local sok, series_list, sfb = sess:query(std_series, "SERIES",
+                  max_results, min_series, priv_tags)
+              if sfb then any_fallback = true end
+              if sok and series_list then
+                for _, sr in ipairs(series_list) do
+                  local rel_imgs = tonumber(sr["0020,1209"]) or 0
+                  study.series[#study.series + 1] = {
+                    uid          = sr["0020,000E"] or "",
+                    modality     = sr["0008,0060"] or "",
+                    description  = sr["0008,103E"] or "",
+                    number       = sr["0020,0011"] or "",
+                    private_tags = dicom.extract_private_tags(sr),
+                    instances    = {},
+                    num_images   = rel_imgs,
+                  }
+                  sr_count = sr_count + 1
+                  if max_level == "SERIES" then
+                    inst_count = inst_count + rel_imgs
+                  end
+                end
+              end
+            end
+          end
+          if capped then break end
+        end
+      end
+
+      -- IMAGE-level C-FIND
+      if max_level == "IMAGE" and not capped then
+        for _, pkey in ipairs(pat_order) do
+          local pat = pats[pkey]
+          for _, study in ipairs(pat.studies) do
+            for _, series in ipairs(study.series) do
+              if capped then break end
+              if series.uid ~= "" then
+                if not take_subquery() then break end
+                local min_img = {
+                  tag(0x0008, 0x0016, "UI"), tag(0x0008, 0x0018, "UI"),
+                  tag(0x0020, 0x000D, "UI", study.uid),
+                  tag(0x0020, 0x000E, "UI", series.uid),
+                }
+                if info_model == "patient" and pat.id ~= "UNKNOWN" then
+                  min_img[#min_img + 1] = tag(0x0010, 0x0020, "LO", pat.id)
+                end
+                local std_img = combine_tags(min_img, {
+                  tag(0x0020, 0x0013, "IS"),
+                })
+                local iok, imgs, ifb = sess:query(std_img, "IMAGE",
+                    max_results, min_img, priv_tags)
+                if ifb then any_fallback = true end
+                if iok and imgs then
+                  for _, img in ipairs(imgs) do
+                    series.instances[#series.instances + 1] = {
+                      sop_class    = img["0008,0016"] or "",
+                      sop_instance = img["0008,0018"] or "",
+                      number       = img["0020,0013"] or "",
+                      private_tags = dicom.extract_private_tags(img),
+                    }
+                    inst_count = inst_count + 1
+                  end
+                  series.num_images = #series.instances
+                end
+              end
+            end
+            if capped then break end
+          end
+          if capped then break end
+        end
+      end
+
+      is_tls = sess.tls
+      sess:release()
+      return true, nil, any_fallback, pats, pat_order,
+          st_count, sr_count, inst_count, sess.dicom_confirmed, capped
+    end)
+
+  local function mark_dicom_port()
+    local cur = port.version and port.version.name
+    if not cur or cur == "" or cur == "unknown"
+        or cur == "dicom" or cur == "dicom-tls" then
+      port.version.name = is_tls and "dicom-tls" or "dicom"
+      nmap.set_port_version(host, port)
+    end
   end
 
   local out = stdnse.output_table()
-
-  -- ── C-ECHO probe ─────────────────────────────────────────────────
-  -- Quick DIMSE connectivity check.  If C-ECHO fails, C-FIND will too.
-  -- This distinguishes encoding/framing problems from access-control
-  -- restrictions (server may accept association but disallow FIND).
-  do
-    local echo_ok, echo_sock, echo_pctxs =
-      dicom.do_associate(host, port, called_ae, calling_ae,
-        {dicom.SOP_CLASS.VERIFICATION}, max_pdu, timeout_s)
-    if echo_ok then
-      local echo_pctx_id = dicom.pick_accepted_pctx(echo_pctxs)
-      if echo_pctx_id then
-        local echo_cmd = dicom.build_cecho_rq(1)
-        dicom.send_dimse(echo_sock, echo_pctx_id, echo_cmd, nil, max_pdu)
-        local pdu_type, cmd_elems = dicom.recv_dimse(echo_sock, timeout_s)
-        if pdu_type == dicom.PDU_CODES.DATA then
-          local echo_status = 0xFFFF
-          if cmd_elems and cmd_elems["0000,0900"] then
-            echo_status = cmd_elems["0000,0900"].value
-          end
-          if echo_status == dicom.STATUS.SUCCESS then
-            stdnse.debug1("C-ECHO: SUCCESS — DIMSE connectivity verified")
-          else
-            stdnse.debug1("C-ECHO: unexpected status 0x%04X", echo_status)
-          end
-        elseif pdu_type == dicom.PDU_CODES.ABORT then
-          stdnse.debug1("C-ECHO: A-ABORT — server rejects DIMSE from %s",
-              calling_ae)
-          out["Error"] = string.format(
-            "C-ECHO aborted — server rejects DIMSE from calling AE '%s'. " ..
-            "Check server's modality configuration (AllowEcho, AllowFind).",
-            calling_ae)
-          dicom.do_release(echo_sock, 3)
-          return out
-        end
-      end
-      dicom.do_release(echo_sock, 3)
-    else
-      stdnse.debug1("C-ECHO: association failed: %s", tostring(echo_sock))
+  if not run_ok then
+    local err_s = tostring(run_err)
+    if not dicom_confirmed
+        and not err_s:find("^REJECT%(") and err_s ~= "A-ABORT" then
+      stdnse.debug1("C-FIND failed on unconfirmed endpoint: %s", err_s)
+      return nil
     end
-  end
-
-  -- ── STUDY-level C-FIND ───────────────────────────────────────────
-  -- Core tags: always sent (match keys + essential return keys).
-  -- These mirror what DCMTK findscu sends and work universally.
-  local study_tags = {
-    {group=0x0010, elem=0x0010, vr="PN", value=pat_name},
-        -- PatientName (match)
-    {group=0x0010, elem=0x0020, vr="LO", value=pat_id},
-        -- PatientID (match/return)
-    {group=0x0020, elem=0x000D, vr="UI", value=""},
-        -- StudyInstanceUID (return)
-  }
-
-  -- Additional return keys: requested when user sets level or uses filters.
-  -- Some PACS (e.g. certain Orthanc configs) abort on unsupported tags,
-  -- so these are added only with the "full" flag or specific filter args,
-  -- and we fall back to core-only if the server aborts.
-  local want_extra = (get_arg("full", nil) ~= nil)
-                     or study_date ~= ""
-                     or modality ~= ""
-
-  if want_extra then
-    -- Insert before PatientName to keep ascending (group,elem) order.
-    -- encode_dataset sorts anyway, but helps readability.
-    study_tags[#study_tags + 1] = {group=0x0008, elem=0x0020, vr="DA",
-        value=study_date} -- StudyDate
-    study_tags[#study_tags + 1] = {group=0x0008, elem=0x0030, vr="TM",
-        value=""} -- StudyTime
-    study_tags[#study_tags + 1] = {group=0x0008, elem=0x0050, vr="SH",
-        value=""} -- AccessionNumber
-    study_tags[#study_tags + 1] = {group=0x0008, elem=0x0061, vr="CS",
-        value=modality} -- ModalitiesInStudy (0008,0061 not 0008,0060)
-    study_tags[#study_tags + 1] = {group=0x0008, elem=0x1030, vr="LO",
-        value=""} -- StudyDescription
-    study_tags[#study_tags + 1] = {group=0x0010, elem=0x0030, vr="DA",
-        value=""} -- PatientBirthDate
-    study_tags[#study_tags + 1] = {group=0x0010, elem=0x0040, vr="CS",
-        value=""} -- PatientSex
-    study_tags[#study_tags + 1] = {group=0x0020, elem=0x0010, vr="SH",
-        value=""} -- StudyID
-  end
-
-  local ok, studies, used_fallback = do_cfind(host, port, called_ae,
-      calling_ae,
-    find_sop, study_tags, "STUDY", max_pdu, timeout_s, max_results)
-  if not ok then
-    if studies == "A-ABORT" then
+    mark_dicom_port()
+    local dimse_hex = err_s:match("^DIMSE_STATUS%(0x(%x+)%)$")
+    if err_s == "NO_ACCEPTED_PCTX" then
+      out["Error"] = "No accepted presentation context for C-FIND"
+    elseif err_s == "A-ABORT" then
       out["Error"] = string.format(
-        "C-FIND aborted by server (A-ABORT source=0). " ..
-        "C-ECHO may succeed while C-FIND is denied. " ..
-        "If using Orthanc, check that calling AE '%s' has AllowFind=true " ..
-        "in /etc/orthanc/orthanc.json DicomModalities section. " ..
-        "Try: calling_ae=ORTHANC or calling_ae=FINDSCU",
-        calling_ae)
+          "C-FIND aborted by server (A-ABORT; calling_ae='%s', called_ae='%s')",
+          calling_ae, called_ae)
+    elseif dimse_hex then
+      local code = tonumber(dimse_hex, 16) or 0
+      if code == 0x0124 then
+        out["Error"] = string.format(
+            "C-FIND refused: Not Authorized (0x0124; calling_ae='%s', "
+            .. "called_ae='%s')", calling_ae, called_ae)
+      elseif code == 0x0122 then
+        out["Error"] = "C-FIND refused: SOP Class not supported (0x0122)"
+      elseif code >= 0xA700 and code <= 0xA7FF then
+        out["Error"] = string.format(
+            "C-FIND refused: Out of Resources (0x%04X)", code)
+      elseif code >= 0xA900 and code <= 0xA9FF then
+        out["Error"] = string.format(
+            "C-FIND failed: Identifier does not match SOP Class (0x%04X)", code)
+      elseif code >= 0xC000 and code <= 0xCFFF then
+        out["Error"] = string.format(
+            "C-FIND failed: Unable to process (0x%04X; calling_ae='%s')",
+            code, calling_ae)
+      else
+        out["Error"] = string.format(
+            "C-FIND refused with DIMSE status 0x%04X", code)
+      end
     else
-      out["Error"] = "C-FIND STUDY failed: " .. tostring(studies)
+      out["Error"] = string.format("C-FIND failed: %s", err_s)
     end
     return out
   end
-  if used_fallback then
-    stdnse.verbose1("C-FIND: server aborted with extended tags; used" ..
-                    " minimal query")
+
+  if used_fallback and verbose then
+    stdnse.verbose1("C-FIND: server rejected extended tags; used fallback")
   end
 
-  if #studies == 0 then
-    out["Result"] = "No studies found (server may require specific AE title" ..
-                    " or filter)"
+  if dicom_confirmed then mark_dicom_port() end
+
+  if #patient_order == 0 then
+    out["Result"] = "No studies found (check AE title or filters)"
     return out
   end
 
-  -- ── Build patient/study tree ─────────────────────────────────────
-  local patients = {}
-  local patient_order = {}
-  local study_count = 0
-  local series_count = 0
-  local instance_count = 0
-
-  for _, s in ipairs(studies) do
-    local pid   = s["0010,0020"] or "UNKNOWN"
-    local pname = s["0010,0010"] or "UNKNOWN"
-    local psex  = s["0010,0040"] or ""
-    local pdob  = s["0010,0030"] or ""
-    local suid  = s["0020,000D"] or ""
-    local sdate = s["0008,0020"] or ""
-    local stime = s["0008,0030"] or ""
-    local sdesc = s["0008,1030"] or ""
-    local smod  = s["0008,0060"] or ""
-    local sid   = s["0020,0010"] or ""
-    local accno = s["0008,0050"] or ""
-
-    if not patients[pid] then
-      patients[pid] = { name=pname, sex=psex, dob=pdob, studies={} }
-      patient_order[#patient_order + 1] = pid
-    end
-
-    patients[pid].studies[#patients[pid].studies + 1] = {
-      uid         = suid,
-      date        = sdate,
-      time        = stime,
-      description = sdesc,
-      modality    = smod,
-      study_id    = sid,
-      accession   = accno,
-      series      = {},
-    }
-    study_count = study_count + 1
-  end
-
-  -- ── SERIES-level C-FIND (if requested) ───────────────────────────
-  if max_level == "SERIES" or max_level == "IMAGE" then
-    for _, pid in ipairs(patient_order) do
-      for _, study in ipairs(patients[pid].studies) do
-        if study.uid == "" then goto next_study end
-
-        local series_tags = {
-          {group=0x0008, elem=0x0060, vr="CS", value=""},          -- Modality
-          {group=0x0008, elem=0x103E, vr="LO", value=""}, -- SeriesDescription
-          {group=0x0020, elem=0x000D, vr="UI", value=study.uid},
-              -- StudyInstanceUID
-          {group=0x0020, elem=0x000E, vr="UI", value=""}, -- SeriesInstanceUID
-          {group=0x0020, elem=0x0011, vr="IS", value=""}, -- SeriesNumber
-        }
-
-        local sok, series_list = do_cfind(host, port, called_ae, calling_ae,
-                                          find_sop, series_tags, "SERIES",
-                                          max_pdu, timeout_s, max_results)
-        if sok and series_list then
-          for _, sr in ipairs(series_list) do
-            study.series[#study.series + 1] = {
-              uid         = sr["0020,000E"] or "",
-              modality    = sr["0008,0060"] or "",
-              description = sr["0008,103E"] or "",
-              number      = sr["0020,0011"] or "",
-              instances   = {},
-              num_images  = 0,
-            }
-            series_count = series_count + 1
-          end
-        end
-        ::next_study::
-      end
-    end
-  end
-
-  -- ── IMAGE-level C-FIND (if requested) ────────────────────────────
-  if max_level == "IMAGE" then
-    for _, pid in ipairs(patient_order) do
-      for _, study in ipairs(patients[pid].studies) do
-        for _, series in ipairs(study.series) do
-          if series.uid == "" then goto next_series end
-
-          local img_tags = {
-            {group=0x0008, elem=0x0016, vr="UI", value=""}, -- SOPClassUID
-            {group=0x0008, elem=0x0018, vr="UI", value=""}, -- SOPInstanceUID
-            {group=0x0020, elem=0x000D, vr="UI", value=study.uid},
-                -- StudyInstanceUID
-            {group=0x0020, elem=0x000E, vr="UI", value=series.uid},
-                -- SeriesInstanceUID
-            {group=0x0020, elem=0x0013, vr="IS", value=""}, -- InstanceNumber
-          }
-
-          local iok, imgs = do_cfind(host, port, called_ae, calling_ae,
-                                     find_sop, img_tags, "IMAGE",
-                                     max_pdu, timeout_s, max_results)
-          if iok and imgs then
-            for _, img in ipairs(imgs) do
-              series.instances[#series.instances + 1] = {
-                sop_class    = img["0008,0016"] or "",
-                sop_instance = img["0008,0018"] or "",
-                number       = img["0020,0013"] or "",
-              }
-              instance_count = instance_count + 1
-            end
-            series.num_images = #series.instances
-          end
-          ::next_series::
-        end
-      end
-    end
-  end
-
-  -- ── C-GET DOWNLOAD (if --save) ───────────────────────────────────
-  local saved_total = 0
-  if save_dir and max_level == "IMAGE" and instance_count > 0 then
-    os.execute("mkdir -p " .. save_dir .. " 2>/dev/null")
-    os.execute("mkdir " .. save_dir .. " 2>nul")
-
-    -- Collect unique storage SOP classes
-    local sop_set = {}
-    local storage_sops = {}
-    for _, pid in ipairs(patient_order) do
-      for _, study in ipairs(patients[pid].studies) do
-        for _, series in ipairs(study.series) do
-          for _, inst in ipairs(series.instances) do
-            if inst.sop_class ~= "" and not sop_set[inst.sop_class] then
-              sop_set[inst.sop_class] = true
-              storage_sops[#storage_sops + 1] = inst.sop_class
-            end
-          end
-        end
-      end
-    end
-
-    -- Retrieve per-study via C-GET
-    for _, pid in ipairs(patient_order) do
-      for _, study in ipairs(patients[pid].studies) do
-        if study.uid == "" then goto next_dl_study end
-
-        local get_tags = {
-          {group=0x0020, elem=0x000D, vr="UI", value=study.uid},
-        }
-        local nsaved, nerrors = do_cget(host, port, called_ae, calling_ae,
-                                        get_sop, storage_sops, get_tags,
-                                        "STUDY", max_pdu, timeout_s, save_dir)
-        saved_total = saved_total + nsaved
-        if nsaved > 0 then
-          stdnse.verbose1("C-GET: saved %d instances for study %s", nsaved,
-              study.uid)
-        end
-        ::next_dl_study::
-      end
-    end
-  end
-
-  -- ── FORMAT OUTPUT ────────────────────────────────────────────────
   local model_name = info_model == "patient" and "Patient Root" or "Study Root"
   out["DICOM Q/R Results"] = string.format("(%s, FIND)", model_name)
   out["Patients"] = #patient_order
-  out["Studies"]  = study_count
-  if series_count > 0 then out["Series"]    = series_count end
+  if study_count > 0 or max_level ~= "PATIENT" then
+    out["Studies"] = study_count
+  end
+  if series_count > 0 then out["Series"] = series_count end
   if instance_count > 0 then out["Instances"] = instance_count end
 
+  local show_sample_insts = verbose or (explicit_level ~= nil)
   local lines = {}
-  for _, pid in ipairs(patient_order) do
-    local p = patients[pid]
-    local pline = string.format("[Patient] %s (ID: %s)", p.name, pid)
+  for _, pkey in ipairs(patient_order) do
+    local p = patients[pkey]
+    local pline = string.format("[Patient] %s (ID: %s)", p.name, p.id)
     if p.sex ~= "" then pline = pline .. " " .. p.sex end
     if p.dob ~= "" then pline = pline .. " DOB:" .. p.dob end
     lines[#lines + 1] = pline
+    for _, pl in ipairs(format_private_lines(p.private_tags, "  ")) do
+      lines[#lines + 1] = pl
+    end
 
     for _, study in ipairs(p.studies) do
       local sline = string.format("  [Study] %s",
-        study.date ~= "" and study.date or "no-date")
+          study.date ~= "" and study.date or "no-date")
       if study.description ~= "" then
         sline = sline .. " - " .. study.description
       end
@@ -750,27 +873,41 @@ action = function(host, port)
       end
       if study.uid ~= "" then sline = sline .. " " .. study.uid end
       lines[#lines + 1] = sline
+      for _, pl in ipairs(format_private_lines(study.private_tags, "    ")) do
+        lines[#lines + 1] = pl
+      end
 
       for _, series in ipairs(study.series) do
         local srline = string.format("    [Series] #%s %s",
-          series.number ~= "" and series.number or "?",
-          series.modality)
+            series.number ~= "" and series.number or "?", series.modality)
         if series.description ~= "" then
           srline = srline .. " - " .. series.description
         end
         if series.num_images > 0 then
-          srline = srline .. string.format(" (%d images)", series.num_images)
+          srline = srline .. string.format(" (%d image%s)",
+              series.num_images, series.num_images == 1 and "" or "s")
         end
         if series.uid ~= "" then srline = srline .. " " .. series.uid end
         lines[#lines + 1] = srline
+        for _, pl in ipairs(
+            format_private_lines(series.private_tags, "      ")) do
+          lines[#lines + 1] = pl
+        end
 
         for ii, inst in ipairs(series.instances) do
-          if ii <= 5 then
-            stdnse.debug1("      [Instance] #%s %s (%s)",
-              tostring(inst.number), tostring(inst.sop_instance),
-                  tostring(inst.sop_class))
-          elseif ii == 6 then
-            stdnse.debug1("      ... and %d more instances",
+          local show_inst = debug_on or (show_sample_insts and ii <= 5)
+              or #inst.private_tags > 0
+          if show_inst then
+            lines[#lines + 1] = string.format("      [Instance] #%s %s (%s)",
+                inst.number ~= "" and tostring(inst.number) or "?",
+                tostring(inst.sop_instance), tostring(inst.sop_class))
+            for _, pl in ipairs(
+                format_private_lines(inst.private_tags, "        ")) do
+              lines[#lines + 1] = pl
+            end
+          elseif show_sample_insts and ii == 6 then
+            lines[#lines + 1] = string.format(
+                "      ... and %d more instances (use -d for all)",
                 #series.instances - 5)
           end
         end
@@ -778,24 +915,29 @@ action = function(host, port)
     end
   end
 
+  if not verbose and not debug_on and #lines > DEFAULT_MAX_LISTING_LINES then
+    local omitted = #lines - DEFAULT_MAX_LISTING_LINES
+    local trimmed = {}
+    for i = 1, DEFAULT_MAX_LISTING_LINES do trimmed[i] = lines[i] end
+    trimmed[#trimmed + 1] = string.format(
+        "... (%d more lines omitted; use -v for full listing)", omitted)
+    lines = trimmed
+  end
+  if subquery_capped then
+    lines[#lines + 1] = string.format(
+        "... (sub-query cap of %d reached; use -v or narrow filters)",
+        max_subqueries)
+  end
+
   out["Listing"] = lines
 
-  if #patient_order > 0 then
+  if called_ae == "ANY-SCP" and calling_ae == "FINDSCU" then
     out["WARNING"] = "Patient data accessible without authentication"
+  else
+    out["WARNING"] = string.format(
+        "Patient data accessible without user authentication "
+        .. "(calling_ae='%s', called_ae='%s')", calling_ae, called_ae)
   end
-
-  if saved_total > 0 then
-    out["Saved"] = string.format("%d instances to %s", saved_total, save_dir)
-  elseif save_dir and instance_count == 0 then
-    out["Save"] = "No instances found to download"
-  elseif save_dir and max_level ~= "IMAGE" then
-    out["Save"] = "Set level=IMAGE to enable C-GET download"
-  end
-
-  nmap.set_port_state(host, port, "open")
-  port.version.name = "dicom"
-  port.version.product = "DICOM SCP"
-  nmap.set_port_version(host, port, "hardmatched")
 
   return out
 end
